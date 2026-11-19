@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "evaluatorVersion": 1,
+  "project": "demo",
+  "environment": "development",
+  "revision": 1,
+  "etag": "snapshot-1",
+  "generatedAt": "2026-07-20T00:00:00Z",
+  "segments": {
+    "beta-users": {
+      "key": "beta-users",
+      "included": ["demo-user"],
+      "conditions": [
+        {
+          "attribute": "country",
+          "operator": "in",
+          "values": ["SG", "CN"]
+        }
+      ]
+    }
+  },
+  "flags": {
+    "demo.enabled": {
+      "key": "demo.enabled",
+      "type": "boolean",
+      "enabled": true,
+      "offVariant": "off",
+      "variants": {
+        "on": true,
+        "off": false
+      },
+      "rules": [
+        {
+          "id": "beta-window",
+          "segment": "beta-users",
+          "timeWindow": {
+            "start": "2026-01-01T00:00:00Z",
+            "end": "2030-01-01T00:00:00Z"
+          },
+          "serve": {
+            "variant": "on"
+          }
+        },
+        {
+          "id": "premium-users",
+          "conditions": [
+            {
+              "attribute": "plan",
+              "operator": "in",
+              "values": ["pro", "enterprise"]
+            }
+          ],
+          "serve": {
+            "variant": "on"
+          }
+        }
+      ],
+      "metadata": {
+        "owner": "demo"
+      }
+    },
+    "demo.message": {
+      "key": "demo.message",
+      "type": "string",
+      "enabled": true,
+      "offVariant": "default",
+      "variants": {
+        "default": "Hello",
+        "new": "Hello from GFeature"
+      },
+      "prerequisites": [
+        {
+          "flagKey": "demo.enabled",
+          "variant": "on"
+        }
+      ],
+      "rules": [
+        {
+          "id": "enabled-message",
+          "serve": {
+            "variant": "new"
+          }
+        }
+      ]
+    }
+  }
+}
