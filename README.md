@@ -1,7 +1,16 @@
 # GFeature Go Provider
 
-Go 1.26+ OpenFeature Provider for GFeature. Follow the integration below to
-send flag evaluation metrics and traces to your Guance workspace.
+Go 1.26+ OpenFeature Provider for GFeature. From your application's Go module,
+fetch the provider from GitHub. Go records the resolved version in `go.mod`.
+
+```sh
+go get github.com/GuanceCloud/gfeature-go/pkg/gfeature@main
+```
+
+Use Git credentials with read access to the repository. For private access,
+include `github.com/GuanceCloud/gfeature-go` in your existing `GOPRIVATE` setting.
+To read a flag against the mock, follow the [local evaluation example](#local-flag-evaluation-check).
+To see evaluation metrics and traces in Guance, configure OpenTelemetry below.
 
 ## OpenTelemetry
 
