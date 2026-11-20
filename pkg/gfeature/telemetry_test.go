@@ -2,9 +2,11 @@ package gfeature
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/open-feature/go-sdk/openfeature"
+	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -20,6 +22,7 @@ func TestProviderEmitsOpenTelemetrySignals(t *testing.T) {
 	defer func() { _ = meterProvider.Shutdown(context.Background()) }()
 
 	snapshot := testSnapshot()
+	snapshot.Flags["fraction"] = Flag{Key: "fraction", Type: TypeNumber, OffVariant: "half", Variants: map[string]any{"half": 0.5}}
 	provider, err := NewProvider(Config{
 		Project:         "checkout",
 		Environment:     "test",
@@ -50,7 +53,26 @@ func TestProviderEmitsOpenTelemetrySignals(t *testing.T) {
 	}
 	provider.Track(context.Background(), "checkout-completed", openfeature.NewEvaluationContext("user-42", nil), openfeature.NewTrackingEventDetails(1))
 
+	mismatch := provider.IntEvaluation(context.Background(), "fraction", 42, nil)
+	if mismatch.ProviderResolutionDetail.ResolutionDetail().ErrorCode != openfeature.TypeMismatchCode || mismatch.Value != 42 {
+		t.Fatalf("unexpected fallback: %#v", mismatch)
+	}
 	spans := exporter.GetSpans()
+	var typedErrors int
+	for _, span := range spans {
+		attrs := attribute.NewSet(span.Attributes...)
+		key, _ := attrs.Value("gfeature.flag_key")
+		if span.Name == "gfeature.evaluate" && key.AsString() == "fraction" {
+			outcome, _ := attrs.Value("gfeature.outcome")
+			code, _ := attrs.Value("gfeature.error_code")
+			if outcome.AsString() == "error" && code.AsString() == "TYPE_MISMATCH" {
+				typedErrors++
+			}
+		}
+	}
+	if typedErrors != 1 {
+		t.Fatalf("got %d evaluation type errors, want one", typedErrors)
+	}
 	foundSpan := false
 	for _, span := range spans {
 		if span.Name == "gfeature.evaluate" {
@@ -86,5 +108,78 @@ func TestProviderEmitsOpenTelemetrySignals(t *testing.T) {
 	}
 	if !foundCounter || !foundDuration || !foundHook || !foundTracking {
 		t.Fatalf("telemetry metrics missing: counter=%v duration=%v hook=%v tracking=%v", foundCounter, foundDuration, foundHook, foundTracking)
+	}
+}
+
+func TestMultiProviderTracksEachClientCallOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		disabled bool
+	}{
+		{"telemetry", false}, {"without telemetry", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader := sdkmetric.NewManualReader()
+			meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			t.Cleanup(func() { _ = meter.Shutdown(context.Background()) })
+			var calls []string
+			snapshot := testSnapshot()
+			config := Config{Project: "checkout", Environment: "test", InitialSnapshot: &snapshot,
+				Telemetry: TelemetryConfig{Disabled: tc.disabled, MeterProvider: meter},
+				TrackingHandler: func(_ context.Context, event TrackingEvent) error {
+					calls = append(calls, event.TargetingKey)
+					return nil
+				},
+			}
+			primary, err := NewProvider(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			backup, err := NewProvider(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, err := NewMultiProvider(primary, backup)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = openfeature.SetProviderAndWait(root); err != nil {
+				t.Fatal(err)
+			}
+			defer openfeature.Shutdown()
+			if !primary.readyForEvaluation() || !backup.readyForEvaluation() {
+				t.Fatal("children not initialized")
+			}
+			ctx := context.Background()
+			client := openfeature.NewDefaultClient()
+			buyer := openfeature.NewEvaluationContext("buyer", map[string]any{"plan": "pro"})
+			details, err := client.BooleanValueDetails(ctx, "checkout.v2", false, buyer)
+			if err != nil || details.Variant != "on" {
+				t.Fatalf("group = %#v, error = %v", details, err)
+			}
+			for range 2 {
+				client.Track(ctx, "paid", buyer, openfeature.NewTrackingEventDetails(1))
+			}
+			if !slices.Equal(calls, []string{"buyer", "buyer"}) {
+				t.Fatalf("payments = %v", calls)
+			}
+			var metrics metricdata.ResourceMetrics
+			if err := reader.Collect(ctx, &metrics); err != nil {
+				t.Fatal(err)
+			}
+			var count int64
+			for _, scope := range metrics.ScopeMetrics {
+				for _, m := range scope.Metrics {
+					if m.Name == "gfeature.tracking.events" {
+						for _, p := range m.Data.(metricdata.Sum[int64]).DataPoints {
+							count += p.Value
+						}
+					}
+				}
+			}
+			if (!tc.disabled && count != 2) || (tc.disabled && count != 0) {
+				t.Fatalf("payment counter = %d", count)
+			}
+		})
 	}
 }

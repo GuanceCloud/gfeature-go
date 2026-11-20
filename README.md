@@ -22,8 +22,8 @@ same metric exporter.
 Keep the [flag mock](docs/sdk-setup.md#start-the-local-mock) running and the four
 `GFEATURE_*` variables exported. This example adds the Trace and Metric
 exporters at startup, registers the providers globally, evaluates one flag,
-and flushes telemetry on exit. It uses the SDK from this checkout and
-OpenTelemetry Go 1.44.0.
+and flushes telemetry on exit. It uses the SDK from this checkout. The
+`go mod tidy` step below resolves the exporters imported by the example.
 
 From the repository root, create a temporary module for the example:
 
@@ -32,10 +32,7 @@ gfeature_repo="$(pwd)"
 gfeature_example="$(mktemp -d)"
 cd "$gfeature_example"
 go mod init example.com/gfeature-telemetry
-go mod edit -replace="github.com/GuanceCloud/gfeature-go=$gfeature_repo" \
-  -require=github.com/GuanceCloud/gfeature-go@v0.0.0 \
-  -require=go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.44.0 \
-  -require=go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.44.0
+go mod edit -replace="github.com/GuanceCloud/gfeature-go=$gfeature_repo"
 ```
 
 ### 2. Enable OpenTelemetry on your workspace DataKit
@@ -240,6 +237,53 @@ for framework instrumentation and gRPC.
 
 See the [DataKit OpenTelemetry guide](https://docs.guance.com/integrations/opentelemetry/)
 for receiver diagnostics.
+
+### OpenTelemetry fields
+
+The instrumentation scope is `github.com/GuanceCloud/gfeature-go/pkg/gfeature`. GFeature attaches
+`gfeature.project`, `gfeature.environment`, `gfeature.mode`, and
+`feature_flag.provider.name` to its metrics and spans. Your application
+sets the resource attribute `service.name`, for example via `OTEL_SERVICE_NAME`.
+
+| Signal | OTLP metrics and type | OTLP span or span event | Additional metric attributes |
+| --- | --- | --- | --- |
+| Flag evaluation | `gfeature.evaluations` counter, `gfeature.evaluation.duration` histogram (ms) | `gfeature.evaluate` span | All flag evaluation attributes listed below |
+| Snapshot refresh | `gfeature.snapshot.refreshes` counter, `gfeature.snapshot.refresh.duration` histogram (ms) | `gfeature.snapshot.refresh` span | `gfeature.outcome` |
+| Center health check | `gfeature.center.health_checks` counter, `gfeature.center.health_check.duration` histogram (ms) | `gfeature.center.health_check` span | `gfeature.outcome` |
+| SSE connection | `gfeature.sse.connections` counter | `gfeature.sse.connect` span | `gfeature.outcome` |
+| SSE event | `gfeature.sse.events` counter | `gfeature.sse.event` event | `gfeature.sse.event_type` |
+| OpenFeature hook | `gfeature.hook.invocations` counter | `gfeature.hook.<stage>` event | `gfeature.hook.stage`, `gfeature.flag_key` |
+| `track()` | `gfeature.tracking.events` counter | `gfeature.track` event | `gfeature.tracking.name`, `gfeature.outcome` |
+
+For A/B reporting, repeated evaluations by the same user each increment
+`gfeature.evaluations`. Each `track` call that reaches the provider increments
+`gfeature.tracking.events` by one with its tracking name and outcome. To count
+payments by group or sum revenue, pass the evaluated variant and payment
+value to your business analytics through the tracking handler.
+
+**Flag evaluation attributes** are present on both evaluation metrics and
+the `gfeature.evaluate` span when a resolution is recorded.
+
+| OTLP attributes | Example value |
+| --- | --- |
+| `feature_flag.key`, `gfeature.flag_key` | `demo.enabled` |
+| `feature_flag.result.variant` | `on`, or an empty string if no variant was returned |
+| `feature_flag.result.reason`, `gfeature.reason` | `TARGETING_MATCH` |
+| `gfeature.outcome` | `success` or `error` |
+| `gfeature.error_code`, `error.type` | `FLAG_NOT_FOUND` on an applicable error, or an empty string on success |
+
+The snapshot refresh, health check, and SSE connection spans include
+`gfeature.outcome`. Failed operations also set the span error status and record
+an exception.
+The three span events attach to the active span when available and carry the
+same attributes as their corresponding counters.
+
+In Guance Metrics, select `otel_service` and the `gfeature.evaluations` field.
+For evaluation counts per flag and variant, group by the extracted tags
+`feature_flag_key` and `feature_flag_result_variant` when they are available.
+DataKit replaces dots with underscores in extracted attribute names. Histogram fields carry suffixes such as
+`gfeature.evaluation.duration_count` and `gfeature.evaluation.duration_sum`.
+See [DataKit tag and metric conversion](https://docs.guance.com/integrations/opentelemetry/).
 
 ## Reuse existing OpenTelemetry
 

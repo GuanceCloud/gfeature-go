@@ -77,6 +77,26 @@ func (p *Provider) releaseRefresh() {
 // InitWithContext initializes the Provider once and honors cancellation while
 // checking the center or loading the first snapshot.
 func (p *Provider) InitWithContext(ctx context.Context, _ openfeature.EvaluationContext) error {
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	p.retain(nil)
+	return p.ensureInitialized(ctx, nil)
+}
+
+func (p *Provider) retain(owner *childBinding) {
+	p.lifecycleMu.Lock()
+	defer p.lifecycleMu.Unlock()
+	if p.closed && ((owner == nil && p.stoppedDirectly) || (owner != nil && !owner.canTakeOver)) {
+		return
+	}
+	if p.owners == nil {
+		p.owners = make(map[*childBinding]struct{})
+	}
+	p.owners[owner] = struct{}{}
+}
+
+func (p *Provider) ensureInitialized(ctx context.Context, owner *childBinding) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -85,10 +105,22 @@ func (p *Provider) InitWithContext(ctx context.Context, _ openfeature.Evaluation
 	}
 	for {
 		p.lifecycleMu.Lock()
-		if p.closed {
+		if _, retained := p.owners[owner]; !retained {
 			p.lifecycleMu.Unlock()
 			return providerInitClosedError()
 		}
+		// OpenFeature may retire the previous binding before starting the replacement.
+		// Drain its operations before using the same child under the new binding.
+		if done := p.stopDone; done != nil {
+			p.lifecycleMu.Unlock()
+			select {
+			case <-done:
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		p.closed = false
 		if p.initialized {
 			p.lifecycleMu.Unlock()
 			return nil
@@ -227,52 +259,64 @@ func (p *Provider) startBackgroundRun() *providerRun {
 	return &providerRun{cancel: cancel, done: done}
 }
 
-// ShutdownWithContext permanently stops this Provider instance. Create a new
-// Provider if it is needed again after shutdown.
+// ShutdownWithContext releases the direct binding and stops the runtime when no owners remain.
 func (p *Provider) ShutdownWithContext(ctx context.Context) error {
+	return p.release(ctx, nil)
+}
+
+func (p *Provider) release(ctx context.Context, owner *childBinding) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	p.lifecycleMu.Lock()
-	p.closed = true
-	p.initialized = false
-	run := p.run
-	cancels := make([]context.CancelFunc, 0, len(p.activeOps))
-	for _, cancel := range p.activeOps {
-		cancels = append(cancels, cancel)
+	_, retained := p.owners[owner]
+	delete(p.owners, owner)
+	if owner == nil {
+		p.eventsRequested = false
 	}
-	p.lifecycleMu.Unlock()
-
-	if run != nil {
-		run.cancel()
+	if len(p.owners) != 0 || (owner != nil && !retained && !p.closed) {
+		p.lifecycleMu.Unlock()
+		return nil
 	}
-	for _, cancel := range cancels {
-		cancel()
+	if retained || owner == nil {
+		p.stoppedDirectly = owner == nil
 	}
-	operationsDone := make(chan struct{})
-	go func() {
-		p.operations.Wait()
-		close(operationsDone)
-	}()
-	if run != nil {
-		select {
-		case <-run.done:
-		case <-ctx.Done():
-			return ctx.Err()
+	if !p.closed {
+		p.closed = true
+		p.initialized = false
+		run := p.run
+		if run != nil {
+			run.cancel()
 		}
+		for _, cancel := range p.activeOps {
+			cancel()
+		}
+		p.stopDone = make(chan struct{})
+		go p.finishShutdown(run)
+	}
+	done := p.stopDone
+	p.lifecycleMu.Unlock()
+	if done == nil {
+		return nil
 	}
 	select {
-	case <-operationsDone:
+	case <-done:
+		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
 
-	p.lifecycleMu.Lock()
-	if p.run == run {
-		p.run = nil
+func (p *Provider) finishShutdown(run *providerRun) {
+	if run != nil {
+		<-run.done
 	}
-	p.lifecycleMu.Unlock()
+	p.operations.Wait()
 	p.setSSEConnected(false)
+	p.lifecycleMu.Lock()
+	p.run = nil
+	close(p.stopDone)
+	p.stopDone = nil
+	p.lifecycleMu.Unlock()
 	p.logger.Info("gfeature provider shut down", "project", p.config.Project, "environment", p.config.Environment)
-	return nil
 }

@@ -49,9 +49,10 @@ func (p *Provider) Track(ctx context.Context, name string, evaluationContext ope
 		p.recordTrackingFailure(ctx, name, fmt.Errorf("tracking value must be finite"))
 		return
 	}
+	targetingKey, _ := normalizedContext["targetingKey"].(string)
 	event := TrackingEvent{
 		Name:         name,
-		TargetingKey: evaluationContext.TargetingKey(),
+		TargetingKey: targetingKey,
 		Context:      normalizedContext,
 		Value:        value,
 		Attributes:   normalizedAttributes,

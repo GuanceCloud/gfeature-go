@@ -3,6 +3,7 @@ package gfeature
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -199,6 +200,57 @@ func TestProviderShutdownBeforeInitIsTerminal(t *testing.T) {
 	provider.Shutdown()
 	if err := provider.Init(openfeature.EvaluationContext{}); err == nil {
 		t.Fatal("Init() after shutdown succeeded")
+	}
+	root, err := NewMultiProvider(provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Shutdown()
+	if err := root.Init(openfeature.EvaluationContext{}); err == nil {
+		t.Fatal("a new composite reopened an already shut-down child")
+	}
+}
+
+func TestCompositeHandoffWaitsForInFlightWork(t *testing.T) {
+	snapshot := testSnapshot()
+	child, err := NewProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, InitialSnapshot: &snapshot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := openfeature.EvaluationContext{}
+	if err := child.Init(user); err != nil {
+		t.Fatal(err)
+	}
+	root, err := NewMultiProvider(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Shutdown()
+
+	operation, finish, err := child.beginOperation(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer finish()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := child.ShutdownWithContext(ctx); err != context.DeadlineExceeded {
+		t.Fatalf("shutdown = %v", err)
+	}
+	if operation.Err() != context.Canceled {
+		t.Fatal("old operation is still running without cancellation")
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := root.InitWithContext(ctx, user); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("takeover during shutdown = %v", err)
+	}
+	finish()
+	if err := root.Init(user); err != nil {
+		t.Fatal(err)
+	}
+	if !child.readyForEvaluation() {
+		t.Fatal("replacement did not initialize the child")
 	}
 }
 
@@ -423,6 +475,8 @@ func TestProviderUsesDynamicTokenSource(t *testing.T) {
 func TestRemoteProviderHandlesOFREPCodeDefaultAndFailure(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
+		case "/ofrep/v1/evaluate/flags/missing-value":
+			_, _ = writer.Write([]byte(`{"key":"missing-value","reason":"SPLIT","variant":"B"}`))
 		case "/ofrep/v1/evaluate/flags/code-default":
 			_, _ = writer.Write([]byte(`{"key":"code-default","reason":"UNKNOWN"}`))
 		case "/ofrep/v1/evaluate/flags/invalid":
@@ -450,6 +504,10 @@ func TestRemoteProviderHandlesOFREPCodeDefaultAndFailure(t *testing.T) {
 	}
 	defer provider.Shutdown()
 
+	missing := provider.BooleanEvaluation(context.Background(), "missing-value", false, openfeature.FlattenedContext{"targetingKey": "user-1"})
+	if missing.Value || missing.Variant != "" || missing.ResolutionDetail().ErrorCode != "PARSE_ERROR" {
+		t.Fatalf("missing assigned value = %#v", missing)
+	}
 	codeDefault := provider.BooleanEvaluation(context.Background(), "code-default", true, openfeature.FlattenedContext{"targetingKey": "user-1"})
 	if !codeDefault.Value || codeDefault.ProviderResolutionDetail.ResolutionDetail().ErrorCode != "" {
 		t.Fatalf("code default = %#v", codeDefault)
@@ -529,6 +587,15 @@ func TestProviderTrackingHandler(t *testing.T) {
 	event := <-received
 	if event.Name != "checkout-completed" || event.TargetingKey != "user-1" || event.Value != 99.5 || event.Context["plan"] != "pro" || event.Attributes["currency"] != "USD" || event.Attributes["createdAt"] != "2026-07-01T02:03:04Z" {
 		t.Fatalf("tracking event = %#v", event)
+	}
+	for _, subject := range []openfeature.EvaluationContext{
+		openfeature.NewTargetlessEvaluationContext(map[string]any{"targetingKey": "buyer-7"}),
+		openfeature.NewEvaluationContext("buyer-7", map[string]any{"targetingKey": "guest"}),
+	} {
+		provider.Track(context.Background(), "paid", subject, openfeature.NewTrackingEventDetails(1))
+		if event := <-received; event.TargetingKey != "buyer-7" || event.Context["targetingKey"] != event.TargetingKey {
+			t.Fatalf("inconsistent tracking subject: %#v", event)
+		}
 	}
 	provider.config.TrackingHandler = func(context.Context, TrackingEvent) error { panic("boom") }
 	provider.Track(context.Background(), "panic", openfeature.EvaluationContext{}, openfeature.NewTrackingEventDetails(1))

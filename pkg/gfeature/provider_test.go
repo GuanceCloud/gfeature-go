@@ -98,9 +98,9 @@ func TestProviderRejectsNonInteroperableContextValues(t *testing.T) {
 			t.Fatalf("context %#v produced %#v", evaluationContext, details)
 		}
 	}
-	timestamp := time.Date(2026, time.July, 1, 2, 3, 4, 5_000, time.UTC)
+	timestamp := time.Date(2026, time.July, 1, 2, 3, 4, 120_000_000, time.FixedZone("UTC+8", 8*3600))
 	normalized, err := normalizeEvaluationContext(openfeature.FlattenedContext{"createdAt": timestamp})
-	if err != nil || normalized["createdAt"] != timestamp.Format(time.RFC3339Nano) {
+	if err != nil || normalized["createdAt"] != "2026-06-30T18:03:04.12Z" {
 		t.Fatalf("datetime context normalization = %#v, %v", normalized, err)
 	}
 }

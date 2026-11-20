@@ -203,3 +203,22 @@ func TestPercentageIsDeterministic(t *testing.T) {
 		t.Fatalf("percentage results differ: %#v %#v", first, second)
 	}
 }
+
+func TestEvaluateNestedNumericCondition(t *testing.T) {
+	snapshot := testSnapshot()
+	flag := snapshot.Flags["checkout.v2"]
+	flag.Rules[0].Conditions = []Condition{{Attribute: "profile", Operator: "equals",
+		Value: map[string]any{"tiers": []any{float64(1)}}}}
+	for _, tc := range []struct {
+		tiers any
+		match bool
+	}{
+		{[]any{1}, true}, {[]int{1}, true}, {[]any{true}, false}, {[]int{2}, false},
+	} {
+		context := map[string]any{"profile": map[string]any{"tiers": tc.tiers}}
+		got := snapshot.Evaluate("checkout.v2", false, context)
+		if (got.Reason == ReasonTargetingMatch) != tc.match {
+			t.Fatalf("tiers %#v: got %s", tc.tiers, got.Reason)
+		}
+	}
+}

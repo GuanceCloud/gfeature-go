@@ -233,10 +233,47 @@ func conditionMatch(condition Condition, context map[string]any) bool {
 }
 
 func valuesEqual(left, right any) bool {
+	return equalAtDepth(left, right, 0)
+}
+
+func equalAtDepth(left, right any, depth int) bool {
+	if depth > maxJSONValueDepth {
+		return false
+	}
 	if strictjson.IsNumber(left) && strictjson.IsNumber(right) {
 		return strictjson.Float64(left) == strictjson.Float64(right)
 	}
-	return reflect.DeepEqual(left, right)
+	l, r := reflect.ValueOf(left), reflect.ValueOf(right)
+	switch l.Kind() {
+	case reflect.Map:
+		if r.Kind() != reflect.Map || l.Type().Key().Kind() != reflect.String || r.Type().Key().Kind() != reflect.String ||
+			l.IsNil() != r.IsNil() || l.Len() != r.Len() {
+			return false
+		}
+		iter := l.MapRange()
+		for iter.Next() {
+			value := r.MapIndex(iter.Key().Convert(r.Type().Key()))
+			if !value.IsValid() || !equalAtDepth(iter.Value().Interface(), value.Interface(), depth+1) {
+				return false
+			}
+		}
+		return true
+	case reflect.Array, reflect.Slice:
+		if (r.Kind() != reflect.Array && r.Kind() != reflect.Slice) || l.Len() != r.Len() {
+			return false
+		}
+		if l.Len() == 0 {
+			return (l.Kind() == reflect.Slice && l.IsNil()) == (r.Kind() == reflect.Slice && r.IsNil())
+		}
+		for index := 0; index < l.Len(); index++ {
+			if !equalAtDepth(l.Index(index).Interface(), r.Index(index).Interface(), depth+1) {
+				return false
+			}
+		}
+		return true
+	default:
+		return reflect.DeepEqual(left, right)
+	}
 }
 
 func compareNumbers(left, right any, compare func(float64, float64) bool) bool {

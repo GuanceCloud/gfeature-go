@@ -195,5 +195,33 @@ func NormalizeContext(original map[string]any) (map[string]any, error) {
 	if !validJSONValue(normalized, 0) {
 		return nil, fmt.Errorf("evaluation context contains a non-interoperable JSON value")
 	}
+	normalizeContextDates(original, normalized)
 	return normalized, nil
+}
+
+// Retain encoding/json's handling of other Go types, including []byte.
+func normalizeContextDates(original, decoded any) any {
+	if timestamp, ok := original.(time.Time); ok {
+		return timestamp.UTC().Format(time.RFC3339Nano)
+	}
+	source := reflect.ValueOf(original)
+	switch target := decoded.(type) {
+	case map[string]any:
+		if source.Kind() == reflect.Map {
+			iter := source.MapRange()
+			for iter.Next() {
+				key := iter.Key().String()
+				if value, ok := target[key]; ok {
+					target[key] = normalizeContextDates(iter.Value().Interface(), value)
+				}
+			}
+		}
+	case []any:
+		if (source.Kind() == reflect.Array || source.Kind() == reflect.Slice) && source.Len() == len(target) {
+			for i := range target {
+				target[i] = normalizeContextDates(source.Index(i).Interface(), target[i])
+			}
+		}
+	}
+	return decoded
 }

@@ -17,63 +17,60 @@ import (
 )
 
 func (p *Provider) BooleanEvaluation(ctx context.Context, flag string, defaultValue bool, flatCtx openfeature.FlattenedContext) openfeature.BoolResolutionDetail {
-	resolution := p.resolve(ctx, flag, defaultValue, flatCtx)
-	value, ok := resolution.Value.(bool)
-	if !ok {
-		resolution = evaluator.NewErrorResolution(defaultValue, ErrorTypeMismatch, "resolved value is not boolean")
-		value = defaultValue
-	}
-	return openfeature.BoolResolutionDetail{Value: value, ProviderResolutionDetail: p.detail(resolution)}
+	value, detail := resolveTyped(p, ctx, flag, defaultValue, flatCtx, asValue[bool], "boolean")
+	return openfeature.BoolResolutionDetail{Value: value, ProviderResolutionDetail: detail}
 }
 
 func (p *Provider) StringEvaluation(ctx context.Context, flag string, defaultValue string, flatCtx openfeature.FlattenedContext) openfeature.StringResolutionDetail {
-	resolution := p.resolve(ctx, flag, defaultValue, flatCtx)
-	value, ok := resolution.Value.(string)
-	if !ok {
-		resolution = evaluator.NewErrorResolution(defaultValue, ErrorTypeMismatch, "resolved value is not string")
-		value = defaultValue
-	}
-	return openfeature.StringResolutionDetail{Value: value, ProviderResolutionDetail: p.detail(resolution)}
+	value, detail := resolveTyped(p, ctx, flag, defaultValue, flatCtx, asValue[string], "string")
+	return openfeature.StringResolutionDetail{Value: value, ProviderResolutionDetail: detail}
 }
 
 func (p *Provider) FloatEvaluation(ctx context.Context, flag string, defaultValue float64, flatCtx openfeature.FlattenedContext) openfeature.FloatResolutionDetail {
-	resolution := p.resolve(ctx, flag, defaultValue, flatCtx)
-	value, ok := numberAsFloat(resolution.Value)
-	if !ok {
-		resolution = evaluator.NewErrorResolution(defaultValue, ErrorTypeMismatch, "resolved value is not a number")
-		value = defaultValue
-	}
-	return openfeature.FloatResolutionDetail{Value: value, ProviderResolutionDetail: p.detail(resolution)}
+	value, detail := resolveTyped(p, ctx, flag, defaultValue, flatCtx, numberAsFloat, "a number")
+	return openfeature.FloatResolutionDetail{Value: value, ProviderResolutionDetail: detail}
 }
 
 func (p *Provider) IntEvaluation(ctx context.Context, flag string, defaultValue int64, flatCtx openfeature.FlattenedContext) openfeature.IntResolutionDetail {
-	resolution := p.resolve(ctx, flag, defaultValue, flatCtx)
-	value, ok := numberAsInt(resolution.Value)
-	if !ok {
-		resolution = evaluator.NewErrorResolution(defaultValue, ErrorTypeMismatch, "resolved value is not an integer")
-		value = defaultValue
-	}
-	return openfeature.IntResolutionDetail{Value: value, ProviderResolutionDetail: p.detail(resolution)}
+	value, detail := resolveTyped(p, ctx, flag, defaultValue, flatCtx, numberAsInt, "an integer")
+	return openfeature.IntResolutionDetail{Value: value, ProviderResolutionDetail: detail}
 }
 
 func (p *Provider) ObjectEvaluation(ctx context.Context, flag string, defaultValue any, flatCtx openfeature.FlattenedContext) openfeature.InterfaceResolutionDetail {
-	resolution := p.resolve(ctx, flag, defaultValue, flatCtx)
-	if resolution.ErrorCode == "" && !TypeObject.Matches(resolution.Value) {
-		resolution = evaluator.NewErrorResolution(defaultValue, ErrorTypeMismatch, "resolved value is not an object")
-	}
-	return openfeature.InterfaceResolutionDetail{Value: resolution.Value, ProviderResolutionDetail: p.detail(resolution)}
+	value, detail := resolveTyped(p, ctx, flag, defaultValue, flatCtx, asObject, "an object")
+	return openfeature.InterfaceResolutionDetail{Value: value, ProviderResolutionDetail: detail}
 }
 
-func (p *Provider) resolve(ctx context.Context, flag string, defaultValue any, flatCtx openfeature.FlattenedContext) (resolution Resolution) {
+func asValue[T any](value any) (T, bool) {
+	converted, ok := value.(T)
+	return converted, ok
+}
+
+func asObject(value any) (any, bool) {
+	return value, TypeObject.Matches(value)
+}
+
+func resolveTyped[T any](p *Provider, ctx context.Context, flag string, defaultValue T, flatCtx openfeature.FlattenedContext, convert func(any) (T, bool), expected string) (T, openfeature.ProviderResolutionDetail) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	var resolution Resolution
 	if p.telemetry != nil {
 		var finish func(Resolution)
 		ctx, finish = p.telemetry.startEvaluation(ctx, flag)
 		defer func() { finish(resolution) }()
 	}
-	return p.resolveRaw(ctx, flag, defaultValue, flatCtx)
+	resolution = p.resolveRaw(ctx, flag, defaultValue, flatCtx)
+	value := defaultValue
+	if resolution.ErrorCode == "" {
+		var ok bool
+		value, ok = convert(resolution.Value)
+		if !ok {
+			resolution = evaluator.NewErrorResolution(defaultValue, ErrorTypeMismatch, "resolved value is not "+expected)
+			value = defaultValue
+		}
+	}
+	return value, p.detail(resolution)
 }
 
 func (p *Provider) resolveRaw(ctx context.Context, flag string, defaultValue any, flatCtx openfeature.FlattenedContext) Resolution {
@@ -270,6 +267,9 @@ func (p *Provider) remoteResolve(parent context.Context, flag string, defaultVal
 		return evaluator.NewErrorResolution(defaultValue, ErrorParse, "remote value is not interoperable JSON")
 	}
 	if !result.hasValue {
+		if result.Variant != "" || (result.Reason != "" && result.Reason != "DEFAULT" && result.Reason != "UNKNOWN") {
+			return evaluator.NewErrorResolution(defaultValue, ErrorParse, "remote evaluation selected a result without a value")
+		}
 		return Resolution{Value: defaultValue, Variant: result.Variant, Reason: result.Reason, Metadata: result.Metadata}
 	}
 	return Resolution{Value: result.Value, Variant: result.Variant, Reason: result.Reason, Metadata: result.Metadata}

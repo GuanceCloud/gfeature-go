@@ -1,7 +1,9 @@
 package gfeature
 
 import (
+	"maps"
 	"reflect"
+	"slices"
 	"sort"
 	"time"
 
@@ -57,20 +59,45 @@ func (p *Provider) emitReady(revision int64) {
 }
 
 func (p *Provider) emit(event openfeature.Event) {
-	p.eventsMu.Lock()
-	defer p.eventsMu.Unlock()
+	p.lifecycleMu.Lock()
+	var dropped openfeature.EventType
+	for owner := range p.owners {
+		if owner == nil {
+			continue
+		}
+		// OpenFeature's composite adds its provider name and type to the event.
+		copy := event
+		copy.EventMetadata = maps.Clone(event.EventMetadata)
+		copy.FlagChanges = slices.Clone(event.FlagChanges)
+		if kind := enqueueEvent(owner.events, copy); kind != "" {
+			dropped = kind
+		}
+	}
+	if _, direct := p.owners[nil]; direct || p.eventsRequested || len(p.owners) == 0 {
+		if kind := enqueueEvent(p.events, event); kind != "" {
+			dropped = kind
+		}
+	}
+	p.lifecycleMu.Unlock()
+	if dropped != "" {
+		p.logger.Warn("gfeature provider event buffer replaced oldest event", "dropped_event_type", dropped, "event_type", event.EventType)
+	}
+}
+
+// Producers hold lifecycleMu. A slow listener keeps the most recent events.
+func enqueueEvent(events chan openfeature.Event, event openfeature.Event) openfeature.EventType {
 	select {
-	case p.events <- event:
-		return
+	case events <- event:
+		return ""
 	default:
 	}
 	var dropped openfeature.Event
 	select {
-	case dropped = <-p.events:
+	case dropped = <-events:
 	default:
 	}
-	p.events <- event
-	p.logger.Warn("gfeature provider event buffer replaced oldest event", "dropped_event_type", dropped.EventType, "event_type", event.EventType)
+	events <- event
+	return dropped.EventType
 }
 
 func changedFlagKeys(current, next *Snapshot) []string {

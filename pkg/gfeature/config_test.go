@@ -11,6 +11,22 @@ import (
 	"time"
 )
 
+func TestDirectCacheScopeIncludesCenterAndCredential(t *testing.T) {
+	root := t.TempDir()
+	scope := func(endpoint, key string) string {
+		t.Helper()
+		provider, err := NewProvider(Config{Project: "demo", Environment: "test", Endpoint: endpoint, APIKey: key, CacheDir: root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return provider.config.CacheDir
+	}
+	first := scope("https://one.test", "first")
+	if first == root || first != scope("https://one.test/", "first") || first == scope("https://two.test", "first") || first == scope("https://one.test", "other") {
+		t.Fatal("direct cache does not isolate its source")
+	}
+}
+
 func TestLoadConfigFromEnvRuntimeSettings(t *testing.T) {
 	t.Setenv("GFEATURE_PROJECT", "checkout")
 	t.Setenv("GFEATURE_ENVIRONMENT", "test")

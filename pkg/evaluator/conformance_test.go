@@ -32,6 +32,17 @@ type evaluatorVectors struct {
 	} `json:"cases"`
 }
 
+func TestTimeWindowOffset(t *testing.T) {
+	for _, offset := range []string{"+08:60", "-24:00"} {
+		if err := validateTimeWindow(&TimeWindow{Start: "2026-01-01T00:00:00" + offset}); err == nil {
+			t.Errorf("accepted invalid offset %s", offset)
+		}
+	}
+	if err := validateTimeWindow(&TimeWindow{Start: "2026-01-01T00:00:00+09:00"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestIntegrityV1SharedVector(t *testing.T) {
 	path := filepath.Join("..", "..", "testdata", "integrity-v1", "vector.json")
 	data, err := os.ReadFile(path)
@@ -126,5 +137,19 @@ func TestSnapshotJSONRejectsUnknownAndDuplicateFields(t *testing.T) {
 	duplicate := bytes.Replace(document.Snapshot, []byte(`"project": "conformance"`), []byte(`"project":"other","project": "conformance"`), 1)
 	if err := json.Unmarshal(duplicate, &snapshot); err == nil {
 		t.Fatal("snapshot accepted a duplicate field")
+	}
+}
+
+func TestAllocationJSONRejectsInvalidWeights(t *testing.T) {
+	for _, payload := range []string{
+		`{"variant":"A","weight":5000.5}`,
+		`{"variant":"A","weight":"5000"}`,
+		`{"variant":"A","weight":1e5}`,
+		`{"variant":"A","weight":5e3,"extra":true}`,
+	} {
+		var allocation Allocation
+		if err := json.Unmarshal([]byte(payload), &allocation); err == nil {
+			t.Errorf("accepted invalid allocation %s", payload)
+		}
 	}
 }

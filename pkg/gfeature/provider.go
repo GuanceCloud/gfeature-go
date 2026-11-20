@@ -61,17 +61,21 @@ type Provider struct {
 	streamClient *http.Client
 	logger       *slog.Logger
 
-	lifecycleMu  sync.RWMutex
-	initialized  bool
-	initializing bool
-	initDone     chan struct{}
-	closed       bool
-	run          *providerRun
-	operations   sync.WaitGroup
-	nextOpID     uint64
-	activeOps    map[uint64]context.CancelFunc
-	trustMu      sync.RWMutex
-	trustedKeys  map[string]ed25519.PublicKey
+	lifecycleMu sync.RWMutex
+	// A nil owner represents direct initialization. A composite releases only its own binding.
+	owners          map[*childBinding]struct{}
+	initialized     bool
+	initializing    bool
+	initDone        chan struct{}
+	closed          bool
+	stoppedDirectly bool
+	stopDone        chan struct{}
+	run             *providerRun
+	operations      sync.WaitGroup
+	nextOpID        uint64
+	activeOps       map[uint64]context.CancelFunc
+	trustMu         sync.RWMutex
+	trustedKeys     map[string]ed25519.PublicKey
 
 	mu          sync.RWMutex
 	refreshGate chan struct{}
@@ -87,11 +91,11 @@ type Provider struct {
 	sseUp       bool
 	lastSSEAt   time.Time
 
-	eventsMu  sync.Mutex
-	events    chan openfeature.Event
-	random    *rand.Rand
-	telemetry *telemetryRuntime
-	hook      openfeature.Hook
+	events          chan openfeature.Event
+	eventsRequested bool
+	random          *rand.Rand
+	telemetry       *telemetryRuntime
+	hook            openfeature.Hook
 }
 
 func NewProvider(config Config) (*Provider, error) {
@@ -122,6 +126,9 @@ func NewProvider(config Config) (*Provider, error) {
 			config.CacheDir = filepath.Join(config.CacheDir, fmt.Sprintf("dataway-%x", digest))
 		}
 		config.Endpoint += "/v1/gfeature"
+	} else if config.Endpoint != "" && config.CacheDir != "" {
+		digest := sha256.Sum256([]byte(config.Endpoint + "\x00" + config.APIKey))
+		config.CacheDir = filepath.Join(config.CacheDir, fmt.Sprintf("direct-%x", digest))
 	}
 	if config.Project == "" || config.Environment == "" {
 		return nil, fmt.Errorf("project and environment are required")
@@ -247,6 +254,9 @@ func (p *Provider) Shutdown() {
 }
 
 func (p *Provider) EventChannel() <-chan openfeature.Event {
+	p.lifecycleMu.Lock()
+	p.eventsRequested = true
+	p.lifecycleMu.Unlock()
 	return p.events
 }
 
