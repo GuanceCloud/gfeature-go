@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -110,6 +111,7 @@ func TestProviderRefreshesSnapshotAndEmitsConfigurationChange(t *testing.T) {
 	updated := testSnapshot()
 	updated.Revision = 8
 	updated.ETag = "snapshot-8"
+	delete(updated.Flags, "disabled")
 	updated.Flags["checkout.v2"] = Flag{
 		Key:        "checkout.v2",
 		Type:       TypeBoolean,
@@ -148,6 +150,9 @@ func TestProviderRefreshesSnapshotAndEmitsConfigurationChange(t *testing.T) {
 		if event.EventType != openfeature.ProviderConfigChange {
 			t.Fatalf("event type = %v", event.EventType)
 		}
+		if !slices.Contains(event.FlagChanges, "disabled") {
+			t.Fatalf("configuration change omitted deleted flag: %v", event.FlagChanges)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for configuration change event")
 	}
@@ -155,6 +160,10 @@ func TestProviderRefreshesSnapshotAndEmitsConfigurationChange(t *testing.T) {
 	details := provider.BooleanEvaluation(context.Background(), "checkout.v2", true, nil)
 	if details.Value || details.Reason != openfeature.DisabledReason {
 		t.Fatalf("details after refresh = %#v", details)
+	}
+	removed := provider.StringEvaluation(context.Background(), "disabled", "fallback", nil)
+	if removed.Value != "fallback" || removed.Variant != "" || removed.ResolutionDetail().ErrorCode != openfeature.FlagNotFoundCode {
+		t.Fatalf("deleted flag after refresh = %#v", removed)
 	}
 }
 

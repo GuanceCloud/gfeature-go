@@ -122,12 +122,17 @@ func TestMultiProviderTracksEachClientCallOnce(t *testing.T) {
 			reader := sdkmetric.NewManualReader()
 			meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 			t.Cleanup(func() { _ = meter.Shutdown(context.Background()) })
-			var calls []string
+			type payment struct {
+				buyer   string
+				variant any
+				amount  float64
+			}
+			var calls []payment
 			snapshot := testSnapshot()
 			config := Config{Project: "checkout", Environment: "test", InitialSnapshot: &snapshot,
 				Telemetry: TelemetryConfig{Disabled: tc.disabled, MeterProvider: meter},
 				TrackingHandler: func(_ context.Context, event TrackingEvent) error {
-					calls = append(calls, event.TargetingKey)
+					calls = append(calls, payment{event.TargetingKey, event.Attributes["variant"], event.Value})
 					return nil
 				},
 			}
@@ -157,10 +162,16 @@ func TestMultiProviderTracksEachClientCallOnce(t *testing.T) {
 			if err != nil || details.Variant != "on" {
 				t.Fatalf("group = %#v, error = %v", details, err)
 			}
-			for range 2 {
-				client.Track(ctx, "paid", buyer, openfeature.NewTrackingEventDetails(1))
+			other := openfeature.NewEvaluationContext("other", map[string]any{"plan": "free"})
+			otherDetails, err := client.BooleanValueDetails(ctx, "checkout.v2", true, other)
+			if err != nil || otherDetails.Variant != "off" {
+				t.Fatalf("other group = %#v, error = %v", otherDetails, err)
 			}
-			if !slices.Equal(calls, []string{"buyer", "buyer"}) {
+			client.Track(ctx, "paid", other, openfeature.NewTrackingEventDetails(5).Add("variant", otherDetails.Variant))
+			for range 2 {
+				client.Track(ctx, "paid", buyer, openfeature.NewTrackingEventDetails(19).Add("variant", details.Variant))
+			}
+			if !slices.Equal(calls, []payment{{"other", "off", 5}, {"buyer", "on", 19}, {"buyer", "on", 19}}) {
 				t.Fatalf("payments = %v", calls)
 			}
 			var metrics metricdata.ResourceMetrics
@@ -177,7 +188,7 @@ func TestMultiProviderTracksEachClientCallOnce(t *testing.T) {
 					}
 				}
 			}
-			if (!tc.disabled && count != 2) || (tc.disabled && count != 0) {
+			if (!tc.disabled && count != 3) || (tc.disabled && count != 0) {
 				t.Fatalf("payment counter = %d", count)
 			}
 		})
