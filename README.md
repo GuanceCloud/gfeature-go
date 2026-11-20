@@ -1,6 +1,6 @@
 # GFeature Go Provider
 
-Go 1.25+ OpenFeature Provider for GFeature. Follow the integration below to
+Go 1.26+ OpenFeature Provider for GFeature. Follow the integration below to
 send flag evaluation metrics and traces to your Guance workspace.
 
 ## OpenTelemetry
