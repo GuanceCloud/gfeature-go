@@ -125,6 +125,11 @@ func validateFlag(mapKey string, flag Flag, snapshot Snapshot, jsonBudget *jsonV
 	if _, ok := flag.Variants[flag.OffVariant]; !ok {
 		return fmt.Errorf("flag %q references missing off variant %q", flag.Key, flag.OffVariant)
 	}
+	if flag.ForcedVariantKey != "" {
+		if _, ok := flag.Variants[flag.ForcedVariantKey]; !ok {
+			return fmt.Errorf("flag %q references missing forced variant %q", flag.Key, flag.ForcedVariantKey)
+		}
+	}
 	for variant, value := range flag.Variants {
 		if !validString(variant) {
 			return fmt.Errorf("flag %q contains an invalid UTF-8 variant", flag.Key)
@@ -182,15 +187,41 @@ func validateFlag(mapKey string, flag Flag, snapshot Snapshot, jsonBudget *jsonV
 		if err := validatePercentage(flag, rule); err != nil {
 			return err
 		}
-		for _, condition := range rule.Conditions {
-			if err := validateCondition(condition, jsonBudget); err != nil {
-				return fmt.Errorf("flag %q rule %q: %w", flag.Key, rule.ID, err)
-			}
+		if err := validateRuleTargeting(rule, jsonBudget); err != nil {
+			return fmt.Errorf("flag %q rule %q: %w", flag.Key, rule.ID, err)
 		}
 	}
 	for key, value := range flag.Metadata {
 		if !validString(key) || !metadataValue(value) {
 			return fmt.Errorf("flag %q metadata %q has unsupported value type", flag.Key, key)
+		}
+	}
+	return nil
+}
+
+func validateRuleTargeting(rule Rule, budget *jsonValueBudget) error {
+	if rule.MatchTrafficBps != nil && (*rule.MatchTrafficBps < 0 || *rule.MatchTrafficBps > 10000) {
+		return fmt.Errorf("matchTrafficBps must be an integer between 0 and 10000")
+	}
+	if rule.ConditionGroups != nil && rule.Conditions != nil {
+		return fmt.Errorf("conditions and conditionGroups cannot be combined")
+	}
+	for _, condition := range rule.Conditions {
+		if err := validateCondition(condition, budget); err != nil {
+			return err
+		}
+	}
+	for _, group := range rule.ConditionGroups {
+		if len(group) == 0 {
+			return fmt.Errorf("condition group must contain at least one condition")
+		}
+		for _, condition := range group {
+			if condition.Values != nil && len(condition.Values) == 0 {
+				return fmt.Errorf("group condition values must be a non-empty array")
+			}
+			if err := validateCondition(condition, budget); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

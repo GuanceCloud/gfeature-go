@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -56,7 +57,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("gfeature center listening on %s for %s/%s", *listen, snapshot.Project, snapshot.Environment)
+	listener, err := net.Listen("tcp", *listen)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("gfeature center listening on %s for %s/%s", listener.Addr(), snapshot.Project, snapshot.Environment)
 	server := &http.Server{
 		Addr:              *listen,
 		Handler:           center.NewServer(store, center.WithAllowedOrigins(origins...), center.WithDataWay(*clientToken)).Handler(),
@@ -64,7 +69,7 @@ func main() {
 		ReadTimeout:       10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	if err := server.ListenAndServe(); err != nil {
+	if err := server.Serve(listener); err != nil {
 		log.Fatal(err)
 	}
 }

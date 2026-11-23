@@ -49,14 +49,15 @@ type Segment struct {
 }
 
 type Flag struct {
-	Key           string         `json:"key"`
-	Type          ValueType      `json:"type"`
-	Enabled       bool           `json:"enabled"`
-	OffVariant    string         `json:"offVariant"`
-	Variants      map[string]any `json:"variants"`
-	Prerequisites []Prerequisite `json:"prerequisites,omitempty"`
-	Rules         []Rule         `json:"rules,omitempty"`
-	Metadata      map[string]any `json:"metadata,omitempty"`
+	Key              string         `json:"key"`
+	Type             ValueType      `json:"type"`
+	Enabled          bool           `json:"enabled"`
+	OffVariant       string         `json:"offVariant"`
+	ForcedVariantKey string         `json:"forcedVariantKey,omitempty"`
+	Variants         map[string]any `json:"variants"`
+	Prerequisites    []Prerequisite `json:"prerequisites,omitempty"`
+	Rules            []Rule         `json:"rules,omitempty"`
+	Metadata         map[string]any `json:"metadata,omitempty"`
 }
 
 type Prerequisite struct {
@@ -65,12 +66,14 @@ type Prerequisite struct {
 }
 
 type Rule struct {
-	ID         string       `json:"id"`
-	Segment    string       `json:"segment,omitempty"`
-	TimeWindow *TimeWindow  `json:"timeWindow,omitempty"`
-	Conditions []Condition  `json:"conditions,omitempty"`
-	Serve      *Serve       `json:"serve,omitempty"`
-	Percentage []Allocation `json:"percentage,omitempty"`
+	ID              string        `json:"id"`
+	Segment         string        `json:"segment,omitempty"`
+	TimeWindow      *TimeWindow   `json:"timeWindow,omitempty"`
+	Conditions      []Condition   `json:"conditions,omitempty"`
+	ConditionGroups [][]Condition `json:"conditionGroups,omitempty"`
+	MatchTrafficBps *int          `json:"matchTrafficBps,omitempty"`
+	Serve           *Serve        `json:"serve,omitempty"`
+	Percentage      []Allocation  `json:"percentage,omitempty"`
 }
 
 type TimeWindow struct {
@@ -106,6 +109,7 @@ type Resolution struct {
 
 const (
 	ReasonDefault            = "DEFAULT"
+	ReasonStatic             = "STATIC"
 	ReasonDisabled           = "DISABLED"
 	ReasonTargetingMatch     = "TARGETING_MATCH"
 	ReasonSplit              = "SPLIT"

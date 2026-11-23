@@ -33,6 +33,101 @@ func (a *Allocation) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+func (f *Flag) UnmarshalJSON(data []byte) error {
+	type flagWire Flag
+	var wire struct {
+		flagWire
+		ForcedVariantKey json.RawMessage `json:"forcedVariantKey"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&wire); err != nil {
+		return err
+	}
+	result := Flag(wire.flagWire)
+	if wire.ForcedVariantKey != nil {
+		if err := json.Unmarshal(wire.ForcedVariantKey, &result.ForcedVariantKey); err != nil || result.ForcedVariantKey == "" {
+			return errors.New("forcedVariantKey must be a non-empty string")
+		}
+	}
+	*f = result
+	return nil
+}
+
+func (r *Rule) UnmarshalJSON(data []byte) error {
+	type ruleWire Rule
+	var wire struct {
+		ruleWire
+		MatchTrafficBps json.RawMessage `json:"matchTrafficBps"`
+		ConditionGroups json.RawMessage `json:"conditionGroups"`
+		Conditions      json.RawMessage `json:"conditions"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&wire); err != nil {
+		return err
+	}
+	result := Rule(wire.ruleWire)
+	if wire.MatchTrafficBps != nil {
+		var value *float64
+		if err := json.Unmarshal(wire.MatchTrafficBps, &value); err != nil || value == nil ||
+			math.Trunc(*value) != *value || *value < 0 || *value > 10000 {
+			return errors.New("matchTrafficBps must be an integer between 0 and 10000")
+		}
+		bps := int(*value)
+		result.MatchTrafficBps = &bps
+	}
+	if wire.ConditionGroups != nil && wire.Conditions != nil {
+		return errors.New("conditions and conditionGroups cannot be combined")
+	}
+	if wire.Conditions != nil {
+		decoder := json.NewDecoder(bytes.NewReader(wire.Conditions))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&result.Conditions); err != nil {
+			return err
+		}
+	}
+	if wire.ConditionGroups != nil {
+		groups, err := decodeConditionGroups(wire.ConditionGroups)
+		if err != nil {
+			return err
+		}
+		result.ConditionGroups = groups
+	}
+	*r = result
+	return nil
+}
+
+func decodeConditionGroups(data []byte) ([][]Condition, error) {
+	type conditionWire Condition
+	var wire [][]struct {
+		conditionWire
+		Values json.RawMessage `json:"values"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&wire); err != nil {
+		return nil, err
+	}
+	if wire == nil {
+		return nil, errors.New("conditionGroups must be an array")
+	}
+	groups := make([][]Condition, len(wire))
+	for i, group := range wire {
+		groups[i] = make([]Condition, len(group))
+		for j, condition := range group {
+			item := Condition(condition.conditionWire)
+			if condition.Values != nil {
+				if err := json.Unmarshal(condition.Values, &item.Values); err != nil || len(item.Values) == 0 {
+					return nil, errors.New("group condition values must be a non-empty array")
+				}
+			}
+			groups[i][j] = item
+		}
+	}
+	return groups, nil
+}
+
 func (s *Snapshot) UnmarshalJSON(data []byte) error {
 	if err := strictjson.RejectDuplicateKeys(data); err != nil {
 		return err
@@ -103,14 +198,14 @@ func requireJSONEOF(decoder *json.Decoder) error {
 
 // Document returns a copy of the original JSON for a decoded snapshot. It
 // rejects changes to decoded fields and encodes fresh, in-memory snapshots.
-func (snapshot Snapshot) Document() ([]byte, error) {
-	if len(snapshot.rawDocument) > 0 {
-		if !snapshot.matchesRawDocument() {
+func (s Snapshot) Document() ([]byte, error) {
+	if len(s.rawDocument) > 0 {
+		if !s.matchesRawDocument() {
 			return nil, fmt.Errorf("snapshot changed after JSON decoding")
 		}
-		return append([]byte(nil), snapshot.rawDocument...), nil
+		return append([]byte(nil), s.rawDocument...), nil
 	}
-	return json.Marshal(snapshot)
+	return json.Marshal(s)
 }
 
 // UnsignedCopy returns a shallow copy without integrity or retained wire bytes.

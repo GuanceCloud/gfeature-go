@@ -24,6 +24,7 @@ const (
 	TypeNumber               = evaluator.TypeNumber
 	TypeObject               = evaluator.TypeObject
 	ReasonDefault            = evaluator.ReasonDefault
+	ReasonStatic             = evaluator.ReasonStatic
 	ReasonDisabled           = evaluator.ReasonDisabled
 	ReasonTargetingMatch     = evaluator.ReasonTargetingMatch
 	ReasonSplit              = evaluator.ReasonSplit

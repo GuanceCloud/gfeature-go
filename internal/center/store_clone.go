@@ -45,6 +45,16 @@ func cloneRules(input []evaluator.Rule) []evaluator.Rule {
 	for index, rule := range input {
 		output[index] = rule
 		output[index].Conditions = cloneConditions(rule.Conditions)
+		if rule.ConditionGroups != nil {
+			output[index].ConditionGroups = make([][]evaluator.Condition, len(rule.ConditionGroups))
+			for groupIndex, group := range rule.ConditionGroups {
+				output[index].ConditionGroups[groupIndex] = cloneConditions(group)
+			}
+		}
+		if rule.MatchTrafficBps != nil {
+			exposure := *rule.MatchTrafficBps
+			output[index].MatchTrafficBps = &exposure
+		}
 		output[index].Percentage = append([]evaluator.Allocation(nil), rule.Percentage...)
 		if rule.Serve != nil {
 			serve := *rule.Serve
@@ -59,13 +69,18 @@ func cloneRules(input []evaluator.Rule) []evaluator.Rule {
 }
 
 func cloneConditions(input []evaluator.Condition) []evaluator.Condition {
+	if input == nil {
+		return nil
+	}
 	output := make([]evaluator.Condition, len(input))
 	for index, condition := range input {
 		output[index] = condition
 		output[index].Value = cloneValue(condition.Value)
-		output[index].Values = make([]any, len(condition.Values))
-		for valueIndex, value := range condition.Values {
-			output[index].Values[valueIndex] = cloneValue(value)
+		if condition.Values != nil {
+			output[index].Values = make([]any, len(condition.Values))
+			for valueIndex, value := range condition.Values {
+				output[index].Values[valueIndex] = cloneValue(value)
+			}
 		}
 	}
 	return output

@@ -64,6 +64,14 @@ func (s Snapshot) evaluateFlag(flagKey string, defaultValue any, context map[str
 		return s.variantResolution(flag, flag.OffVariant, ReasonDisabled, "")
 	}
 
+	if flag.ForcedVariantKey != "" {
+		resolution := s.variantResolution(flag, flag.ForcedVariantKey, ReasonStatic, "")
+		if resolution.ErrorCode == "" {
+			resolution.Metadata["gfeature.override"] = true
+		}
+		return resolution
+	}
+
 	visiting[flagKey] = true
 	defer delete(visiting, flagKey)
 	for _, prerequisite := range flag.Prerequisites {
@@ -81,6 +89,7 @@ func (s Snapshot) evaluateFlag(flagKey string, defaultValue any, context map[str
 		}
 	}
 
+	targetingKey, _ := contextString(context, "targetingKey")
 	for _, rule := range flag.Rules {
 		if !timeWindowActive(rule.TimeWindow, now) {
 			continue
@@ -88,15 +97,14 @@ func (s Snapshot) evaluateFlag(flagKey string, defaultValue any, context map[str
 		if rule.Segment != "" && !s.segmentMatches(rule.Segment, context, segmentMemo) {
 			continue
 		}
-		if !conditionsMatch(rule.Conditions, context) {
+		if !ruleMatches(rule, context) || !inRollout(flagKey, targetingKey, rule.MatchTrafficBps) {
 			continue
 		}
 		if rule.Serve != nil {
 			return s.variantResolution(flag, rule.Serve.Variant, ReasonTargetingMatch, rule.ID)
 		}
 		if len(rule.Percentage) > 0 {
-			targetingKey, ok := contextString(context, "targetingKey")
-			if !ok || targetingKey == "" {
+			if targetingKey == "" {
 				continue
 			}
 			variant := splitVariant(flagKey, targetingKey, rule.Percentage)
@@ -104,6 +112,26 @@ func (s Snapshot) evaluateFlag(flagKey string, defaultValue any, context map[str
 		}
 	}
 	return s.variantResolution(flag, flag.OffVariant, ReasonDefault, "")
+}
+
+func ruleMatches(rule Rule, context map[string]any) bool {
+	if len(rule.ConditionGroups) == 0 {
+		return conditionsMatch(rule.Conditions, context)
+	}
+	for _, group := range rule.ConditionGroups {
+		if conditionsMatch(group, context) {
+			return true
+		}
+	}
+	return false
+}
+
+func inRollout(flagKey, targetingKey string, exposure *int) bool {
+	if exposure == nil || *exposure == 10000 {
+		return true
+	}
+	return *exposure > 0 && targetingKey != "" &&
+		bucketFor(flagKey+":exposure:"+targetingKey) < uint64(*exposure)
 }
 
 func (s Snapshot) segmentMatches(key string, context map[string]any, memo map[string]bool) bool {
@@ -292,9 +320,13 @@ func contextString(context map[string]any, key string) (string, bool) {
 	return result, ok
 }
 
+func bucketFor(input string) uint64 {
+	digest := sha256.Sum256([]byte(input))
+	return binary.BigEndian.Uint64(digest[:8]) % 10000
+}
+
 func splitVariant(flagKey, targetingKey string, allocations []Allocation) string {
-	digest := sha256.Sum256([]byte(flagKey + ":" + targetingKey))
-	bucket := binary.BigEndian.Uint64(digest[:8]) % 10000
+	bucket := bucketFor(flagKey + ":" + targetingKey)
 	var total uint64
 	for _, allocation := range allocations {
 		total += uint64(allocation.Weight)

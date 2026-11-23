@@ -108,7 +108,7 @@ func writeOFREPFailure(writer http.ResponseWriter, status int, key, code, detail
 
 func ofrepReason(reason string) string {
 	switch reason {
-	case evaluator.ReasonTargetingMatch, evaluator.ReasonSplit, evaluator.ReasonDisabled:
+	case evaluator.ReasonTargetingMatch, evaluator.ReasonSplit, evaluator.ReasonDisabled, evaluator.ReasonStatic:
 		return reason
 	case evaluator.ReasonDefault:
 		return "STATIC"
