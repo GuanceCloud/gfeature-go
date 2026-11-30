@@ -10,21 +10,22 @@ import (
 	"github.com/open-feature/go-sdk/openfeature"
 )
 
-func (p *Provider) markRefreshFailure(err error, emitEvent bool) {
+func (p *Provider) markRefreshFailure(err error, transient, emitEvent bool) {
 	p.mu.Lock()
-	hadSnapshot := p.snapshot != nil
+	p.blocked = p.blocked || !transient
+	canFallback := p.snapshot != nil && !p.blocked
 	wasStale := p.stale
-	p.stale = hadSnapshot
+	p.stale = canFallback
 	p.lastError = err.Error()
 	p.lastErrorAt = time.Now()
 	p.lastErrorOp = "refresh"
 	p.mu.Unlock()
 	p.logger.Warn("gfeature snapshot refresh failed", "error", err)
-	if hadSnapshot && !wasStale && emitEvent {
+	if canFallback && !wasStale && emitEvent {
 		p.emitStale(err.Error())
 		return
 	}
-	if !hadSnapshot && emitEvent {
+	if !canFallback && emitEvent {
 		p.emit(openfeature.Event{
 			ProviderName: p.Metadata().Name,
 			EventType:    openfeature.ProviderError,

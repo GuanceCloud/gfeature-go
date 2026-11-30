@@ -21,7 +21,11 @@ func (s *Server) runtimeEvents(writer http.ResponseWriter, request *http.Request
 		writeJSON(writer, http.StatusInternalServerError, map[string]string{"error": "streaming is unsupported"})
 		return
 	}
-	events, cancel := s.store.Subscribe()
+	events, cancel, subscribed := s.store.TrySubscribe()
+	if !subscribed {
+		writeJSON(writer, http.StatusServiceUnavailable, map[string]string{"error": "too many SSE subscribers"})
+		return
+	}
 	defer cancel()
 	writer.Header().Set("Content-Type", "text/event-stream")
 	writer.Header().Set("Cache-Control", "no-cache")

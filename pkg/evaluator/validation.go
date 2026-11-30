@@ -368,7 +368,7 @@ func validateIntegrityShape(integrity *SnapshotIntegrity) error {
 		return fmt.Errorf("unsupported snapshot canonicalization %q", integrity.Canonicalization)
 	}
 	digest, err := hex.DecodeString(integrity.Checksum)
-	if err != nil || len(digest) != 32 {
+	if err != nil || len(digest) != 32 || len(integrity.Checksum) != 64 || integrity.Checksum != strings.ToLower(integrity.Checksum) {
 		return fmt.Errorf("snapshot checksum must be a SHA-256 hex digest")
 	}
 	if integrity.Signature == "" {

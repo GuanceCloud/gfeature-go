@@ -44,7 +44,7 @@ func TestMultiProviderStartsWithOneHealthyChildAndStopsPolling(t *testing.T) {
 	for _, healthyIndex := range []int{0, 1, -1} {
 		t.Run(fmt.Sprintf("healthy=%d", healthyIndex), func(t *testing.T) {
 			ctx := context.Background()
-			snapshot := testSnapshot()
+			snapshot := withSnapshotChecksum(t, testSnapshot())
 			interval := 10 * time.Millisecond
 			var requests atomic.Int32
 			polled := make(chan struct{})
@@ -296,15 +296,10 @@ func TestProviderEnforcesSignedSnapshotPolicy(t *testing.T) {
 		TrustedSigningKeys:     map[string]ed25519.PublicKey{"primary": publicKey},
 		RequireSignedSnapshots: true,
 	}
-	if _, err := NewProvider(config); err != nil {
-		t.Fatalf("NewProvider() error = %v", err)
-	}
-
-	tampered := snapshot
-	tampered.Environment = "production"
-	config.InitialSnapshot = &tampered
-	if _, err := NewProvider(config); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
-		t.Fatalf("tampered NewProvider() error = %v", err)
+	for _, c := range []Config{config, {Project: snapshot.Project, Environment: snapshot.Environment, InitialSnapshot: &snapshot}} {
+		if _, err := NewProvider(c); err == nil {
+			t.Fatal("provider accepted a signed snapshot")
+		}
 	}
 }
 
@@ -315,6 +310,7 @@ func TestProviderRejectsChangedContentAtSameRevision(t *testing.T) {
 	flag.Enabled = false
 	flag.Rules = nil
 	changed.Flags[flag.Key] = flag
+	changed = withSnapshotChecksum(t, changed)
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		writer.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(writer).Encode(changed)
@@ -338,8 +334,11 @@ func TestProviderRejectsChangedContentAtSameRevision(t *testing.T) {
 		t.Fatalf("refresh error = %v", err)
 	}
 	details := provider.BooleanEvaluation(context.Background(), "checkout.v2", false, openfeature.FlattenedContext{"plan": "pro"})
-	if !details.Value {
-		t.Fatalf("provider replaced immutable revision: %#v", details)
+	if details.Value || details.ProviderResolutionDetail.ResolutionDetail().ErrorCode != ErrorProviderNotReady {
+		t.Fatalf("provider did not fail closed on immutable revision conflict: %#v", details)
+	}
+	if current := provider.currentSnapshot(); current == nil || current.Revision != initial.Revision || sameRevisionSnapshot(*current, changed) {
+		t.Fatalf("provider replaced immutable revision: %#v", current)
 	}
 }
 
@@ -352,8 +351,10 @@ func TestProviderRefreshesImmediatelyFromSSE(t *testing.T) {
 	flag.Enabled = false
 	flag.Rules = nil
 	updated.Flags[flag.Key] = flag
+	updated = withSnapshotChecksum(t, updated)
 
 	var current atomic.Pointer[Snapshot]
+	initial = withSnapshotChecksum(t, initial)
 	current.Store(&initial)
 	connected := make(chan struct{})
 	push := make(chan struct{})
@@ -440,6 +441,7 @@ func TestRefreshLoopRetriesInitialFailureWithBackoff(t *testing.T) {
 	flag.Enabled = false
 	flag.Rules = nil
 	updated.Flags[flag.Key] = flag
+	updated = withSnapshotChecksum(t, updated)
 	var requests atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		if requests.Add(1) == 1 {

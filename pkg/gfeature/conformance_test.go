@@ -3,8 +3,7 @@ package gfeature
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
+
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -12,26 +11,21 @@ import (
 	"testing"
 )
 
-func TestSignedSnapshotCacheSerializationPreservesOriginalDocument(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "integrity-v1", "cache-roundtrip.json"))
+func TestChecksumSnapshotCacheSerializationPreservesOriginalDocument(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "integrity-v1", "checksum-roundtrip.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var vector struct {
-		Cache           struct{ ScopeName, LegacyNode string } `json:"cache"`
-		KeyID           string                                 `json:"keyId"`
-		PublicKeyBase64 string                                 `json:"publicKeyBase64"`
-		Snapshot        Snapshot                               `json:"snapshot"`
+		Cache struct{ ScopeName, LegacyNode string } `json:"cache"`
+
+		Snapshot Snapshot `json:"snapshot"`
 	}
 	if err := json.Unmarshal(data, &vector); err != nil {
 		t.Fatal(err)
 	}
-	publicKey, err := base64.StdEncoding.DecodeString(vector.PublicKeyBase64)
-	if err != nil {
-		t.Fatal(err)
-	}
-	trusted := map[string]ed25519.PublicKey{vector.KeyID: publicKey}
-	if err := vector.Snapshot.VerifyIntegrity(trusted, true); err != nil {
+
+	if err := vector.Snapshot.VerifyIntegrity(nil, false); err != nil {
 		t.Fatalf("verify source: %v", err)
 	}
 	cached, err := vector.Snapshot.Document()
@@ -39,13 +33,13 @@ func TestSignedSnapshotCacheSerializationPreservesOriginalDocument(t *testing.T)
 		t.Fatal(err)
 	}
 	if !bytes.Contains(cached, []byte(`"segments": {}`)) && !bytes.Contains(cached, []byte(`"segments":{}`)) {
-		t.Fatalf("cache serialization removed signed empty segments: %s", cached)
+		t.Fatalf("cache serialization removed checksum empty segments: %s", cached)
 	}
 	var restored Snapshot
 	if err := json.Unmarshal(cached, &restored); err != nil {
 		t.Fatal(err)
 	}
-	if err := restored.VerifyIntegrity(trusted, true); err != nil {
+	if err := restored.VerifyIntegrity(nil, false); err != nil {
 		t.Fatalf("verify restored cache: %v", err)
 	}
 
@@ -54,7 +48,7 @@ func TestSignedSnapshotCacheSerializationPreservesOriginalDocument(t *testing.T)
 	if err := os.WriteFile(filepath.Join(dir, oldName), cached, 0600); err != nil {
 		t.Fatal(err)
 	}
-	p, err := NewProvider(Config{Project: "integrity", Environment: "test", CacheDir: dir, TrustedSigningKeys: trusted, RequireSignedSnapshots: true})
+	p, err := NewProvider(Config{Project: "integrity", Environment: "test", CacheDir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,32 +61,26 @@ func TestSignedSnapshotCacheSerializationPreservesOriginalDocument(t *testing.T)
 	}
 }
 
-func TestSignedInitialSnapshotClonePreservesOriginalDocument(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "integrity-v1", "cache-roundtrip.json"))
+func TestChecksumInitialSnapshotClonePreservesOriginalDocument(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "integrity-v1", "checksum-roundtrip.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var vector struct {
-		KeyID           string   `json:"keyId"`
-		PublicKeyBase64 string   `json:"publicKeyBase64"`
-		Snapshot        Snapshot `json:"snapshot"`
+		Snapshot Snapshot `json:"snapshot"`
 	}
 	if err := json.Unmarshal(data, &vector); err != nil {
 		t.Fatal(err)
 	}
-	publicKey, err := base64.StdEncoding.DecodeString(vector.PublicKeyBase64)
-	if err != nil {
-		t.Fatal(err)
-	}
+
 	provider, err := NewProvider(Config{
 		Project: vector.Snapshot.Project, Environment: vector.Snapshot.Environment,
-		InitialSnapshot: &vector.Snapshot, RequireSignedSnapshots: true,
-		TrustedSigningKeys: map[string]ed25519.PublicKey{vector.KeyID: publicKey},
+		InitialSnapshot: &vector.Snapshot,
 	})
 	if err != nil {
-		t.Fatalf("NewProvider() rejected signed initial snapshot: %v", err)
+		t.Fatalf("NewProvider() rejected checksum initial snapshot: %v", err)
 	}
-	if err := provider.currentSnapshot().VerifyIntegrity(map[string]ed25519.PublicKey{vector.KeyID: publicKey}, true); err != nil {
+	if err := provider.currentSnapshot().VerifyIntegrity(nil, false); err != nil {
 		t.Fatalf("cloned initial snapshot failed verification: %v", err)
 	}
 }

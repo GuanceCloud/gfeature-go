@@ -68,10 +68,14 @@ func (p *Provider) Diagnostics() Diagnostics {
 	if p.snapshot != nil {
 		diagnostics.Revision = p.snapshot.Revision
 		diagnostics.ETag = p.snapshot.ETag
+	} else if p.empty {
+		diagnostics.Revision = p.cacheState.emptyRevision
 	}
 	switch {
 	case stopping:
 		diagnostics.State = ProviderStateStopping
+	case p.blocked:
+		diagnostics.State = ProviderStateNotReady
 	case initialized && p.stale:
 		diagnostics.State = ProviderStateStale
 	case initialized:

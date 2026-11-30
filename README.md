@@ -1,20 +1,56 @@
 # GFeature Go Provider
 
-Go 1.26+ OpenFeature Provider for GFeature. From your application's Go module,
-fetch the provider from GitHub. Go records the resolved version in `go.mod`.
+Go 1.26+ OpenFeature Provider for GFeature. Stable releases start at `v0.3.0`. Once its GitHub tag is available,
+fetch that version from your application's Go module. Go records the resolved version in `go.mod`.
 
 ```sh
-go get github.com/GuanceCloud/gfeature-go/pkg/gfeature@main
+go get github.com/GuanceCloud/gfeature-go/pkg/gfeature@v0.3.0
 ```
 
 Use Git credentials with read access to the repository. For private access,
 include `github.com/GuanceCloud/gfeature-go` in your existing `GOPRIVATE` setting.
-To read a flag against the mock, follow the [local evaluation example](#local-flag-evaluation-check).
-To see evaluation metrics and traces in Guance, configure OpenTelemetry below.
+To read a flag against the mock, follow the [local and remote examples](#local-and-remote-evaluation).
+For Guance Metrics use the DataKit writer below. For traces or application-managed metrics use OpenTelemetry.
+
+## Send metrics to the gfeature measurement
+
+For both local snapshot and remote OFREP evaluation, set these variables before
+starting the application. Use your DataKit HTTP writer and your application service name.
+
+```sh
+export GFEATURE_METRICS_EXPORTER=datakit
+export GFEATURE_DATAKIT_METRICS_ENDPOINT='<YOUR_DATAKIT_BASE_URL>/v1/write/metric'
+export OTEL_SERVICE_NAME='<YOUR_SERVICE_NAME>'
+```
+
+Set the four [flag connection variables](#local-and-remote-evaluation) for your flag service or the local mock. The example reads the Boolean flag `demo.enabled` and flushes metrics on shutdown.
+
+From the SDK checkout containing `go.mod`, run the [Go example](cmd/read-flag/main.go).
+
+```sh
+GFEATURE_MODE=local_snapshot go run ./cmd/read-flag
+GFEATURE_MODE=remote_ofrep go run ./cmd/read-flag
+```
+
+Group the evaluation count by `gfeature_mode` to see `local_snapshot` and `remote_ofrep` separately.
+
+In Guance Metrics, select **gfeature** and sum **gfeature.evaluations** over the
+time window. Filter on `service` and `gfeature_outcome=success`, then group by
+`feature_flag_result_variant`. Each point contains the increment for that
+interval. Duration fields use milliseconds and include cumulative buckets.
+
+The SDK flushes about ten seconds after the first sample in a window and at
+provider shutdown. Close the provider before exiting a short-lived process.
+
+The default `otel` mode delegates metrics to your application's OpenTelemetry
+provider. With DataKit's default OTLP mapping, select `otel_service` for that
+mode and for data collected before switching. Traces use your application's
+OpenTelemetry tracer in both modes. To roll back, set `GFEATURE_METRICS_EXPORTER=otel`
+and switch the dashboard back at the same time.
 
 ## OpenTelemetry
 
-**Guance integration requires OpenTelemetry export through DataKit.** Install
+**For the default OTel metrics path and for tracing, configure OpenTelemetry.** Install
 the OpenTelemetry Go SDK with the OTLP/HTTP Trace and Metric exporters.
 Initialize both providers before registering GFeature, then verify both
 signals in Guance. In this Go setup the application initializes OpenTelemetry.
@@ -94,7 +130,7 @@ port `9529` by default. Keep the two settings separate:
 
 | Setting | Local value | Purpose |
 | --- | --- | --- |
-| `GFEATURE_ENDPOINT` | `http://127.0.0.1:8080` | Read flag configuration from the mock. Use your configuration service or DataWay URL in production. |
+| `GFEATURE_ENDPOINT` | Your local mock origin | Read flag configuration from the mock. Use your configuration service or DataWay URL in production. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://127.0.0.1:9529/otel` | Send telemetry to DataKit. The HTTP exporters append `/v1/traces` and `/v1/metrics`. Per-signal endpoint overrides take the full path. |
 
 DataKit uses its workspace configuration to forward the data. The
@@ -287,7 +323,7 @@ an exception.
 The three span events attach to the active span when available and carry the
 same attributes as their corresponding counters.
 
-In Guance Metrics, select `otel_service` and the `gfeature.evaluations` field.
+In Guance Metrics with the default OTel exporter, select `otel_service` and the `gfeature.evaluations` field.
 For evaluation counts per flag and variant, group by the extracted tags
 `feature_flag_key` and `feature_flag_result_variant` when they are available.
 DataKit replaces dots with underscores in extracted attribute names. Histogram fields carry suffixes such as
@@ -311,12 +347,22 @@ To keep evaluation spans in the current request trace, evaluate the flag in
 the active trace context. In Go, pass `r.Context()` from the instrumented HTTP
 handler to the OpenFeature client.
 
-## Local flag evaluation check
+<a id="local-flag-evaluation-check"></a>
 
-For a local flag-only smoke check, [start the local mock](docs/sdk-setup.md#start-the-local-mock) and export its four
-`GFEATURE_*` variables in your application shell. Save the following as
-`/tmp/gfeature-quickstart.go`. Run `go run /tmp/gfeature-quickstart.go` from the
-repository root.
+## Local and remote evaluation
+
+[Start the local mock](docs/sdk-setup.md#start-the-local-mock) and export its four
+`GFEATURE_*` connection settings. For a published flag, set the following in your application
+shell and substitute its Boolean flag key in the example.
+
+```sh
+export GFEATURE_ENDPOINT='<YOUR_DATAWAY_BASE_URL>'
+export GFEATURE_CLIENT_TOKEN='<YOUR_WORKSPACE_CLIENT_TOKEN>'
+export GFEATURE_PROJECT='<YOUR_WORKSPACE_UUID>'
+export GFEATURE_ENVIRONMENT='<YOUR_ENVIRONMENT_KEY>'
+```
+
+Save this as `/tmp/gfeature-quickstart.go` and run it from your application's Go module.
 
 ```go
 package main
@@ -355,4 +401,16 @@ func main() {
 }
 ```
 
-Expected output: `true / on / TARGETING_MATCH`.
+**Local snapshot.** The provider downloads the snapshot and evaluates the rule in your process.
+
+```sh
+GFEATURE_MODE=local_snapshot go run /tmp/gfeature-quickstart.go
+```
+
+**Remote OFREP.** The provider sends the flag key and evaluation context to the endpoint for each read.
+
+```sh
+GFEATURE_MODE=remote_ofrep go run /tmp/gfeature-quickstart.go
+```
+
+With the bundled mock, both runs print `true / on / TARGETING_MATCH`.

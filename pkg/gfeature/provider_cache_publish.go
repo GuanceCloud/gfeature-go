@@ -7,6 +7,7 @@ import (
 )
 
 func (p *Provider) publishCacheVersion(snapshot Snapshot, modifiedAt time.Time) error {
+	config, _ := p.cacheConfig()
 	data, err := snapshot.Document()
 	if err != nil {
 		return fmt.Errorf("encode cache snapshot: %w", err)
@@ -14,7 +15,7 @@ func (p *Provider) publishCacheVersion(snapshot Snapshot, modifiedAt time.Time) 
 	if int64(len(data)) > p.config.MaxPayloadBytes {
 		return fmt.Errorf("snapshot exceeds %d bytes", p.config.MaxPayloadBytes)
 	}
-	destination, err := cacheVersionPath(p.config, snapshot)
+	destination, err := cacheVersionPath(config, snapshot)
 	if err != nil {
 		return fmt.Errorf("fingerprint cache snapshot: %w", err)
 	}
@@ -23,7 +24,7 @@ func (p *Provider) publishCacheVersion(snapshot Snapshot, modifiedAt time.Time) 
 		anchorTime = time.Now()
 	}
 	ageMarker := cacheAgeMarkerPath(destination, anchorTime)
-	temporary, err := os.CreateTemp(p.config.CacheDir, ".gfeature-*")
+	temporary, err := os.CreateTemp(config.CacheDir, ".gfeature-*")
 	if err != nil {
 		return fmt.Errorf("create cache temporary file: %w", err)
 	}
@@ -59,10 +60,10 @@ func (p *Provider) publishCacheVersion(snapshot Snapshot, modifiedAt time.Time) 
 	if err = os.Link(temporaryName, destination); err != nil && !os.IsExist(err) {
 		return fmt.Errorf("publish cache version: %w", err)
 	}
-	if err = cleanupCacheVersions(p.config); err != nil {
+	if err = cleanupCacheVersions(config); err != nil {
 		return fmt.Errorf("cleanup cache versions: %w", err)
 	}
-	directory, err := os.Open(p.config.CacheDir)
+	directory, err := os.Open(config.CacheDir)
 	if err != nil {
 		return nil
 	}

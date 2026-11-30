@@ -2,7 +2,6 @@ package center
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -117,9 +116,8 @@ func TestRolloutPublishKeepsSnapshotsAndOFREPInSync(t *testing.T) {
 	if err := json.Unmarshal(readRolloutFixture(t, "snapshot.json"), &seed); err != nil {
 		t.Fatal(err)
 	}
-	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
-	trusted := map[string]ed25519.PublicKey{"rollout-test": key.Public().(ed25519.PublicKey)}
-	store, err := NewStore(seed, "", WithSigningKey("rollout-test", key), WithAdminAPIKey("admin"))
+
+	store, err := NewStore(seed, "", WithAdminAPIKey("admin"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +153,7 @@ func TestRolloutPublishKeepsSnapshotsAndOFREPInSync(t *testing.T) {
 		if err := json.Unmarshal(payload, &snapshot); err != nil {
 			t.Fatal(err)
 		}
-		if err := snapshot.VerifyIntegrity(trusted, true); err != nil {
+		if err := snapshot.VerifyIntegrity(nil, false); err != nil {
 			t.Fatal(err)
 		}
 		if snapshot.SchemaVersion != 1 || snapshot.EvaluatorVersion != 1 || snapshot.Revision != revision {

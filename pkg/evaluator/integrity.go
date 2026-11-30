@@ -50,8 +50,34 @@ func (s *Snapshot) Seal(keyID string, privateKey ed25519.PrivateKey) error {
 	return nil
 }
 
-// VerifyIntegrity checks the checksum and, when present or required, the signature.
+// VerifyIntegrity checks checksum-only snapshots. Signing is reserved.
 func (s Snapshot) VerifyIntegrity(trustedKeys map[string]ed25519.PublicKey, requireSignature bool) error {
+	if requireSignature || len(trustedKeys) != 0 {
+		return fmt.Errorf("snapshot signing is disabled")
+	}
+	if s.Integrity == nil && len(s.rawDocument) != 0 && !s.matchesRawDocument() {
+		return fmt.Errorf("snapshot changed after JSON decoding")
+	}
+	if i := s.Integrity; i != nil {
+		if i.KeyID != "" || i.SignatureAlgorithm != "" || i.Signature != "" {
+			return fmt.Errorf("snapshot signing is disabled")
+		}
+		if len(s.rawDocument) != 0 {
+			var doc struct{ Integrity map[string]json.RawMessage }
+			if err := json.Unmarshal(s.rawDocument, &doc); err != nil {
+				return err
+			}
+			for _, key := range []string{"signature", "keyId", "signatureAlgorithm"} {
+				if _, exists := doc.Integrity[key]; exists {
+					return fmt.Errorf("snapshot signing is disabled")
+				}
+			}
+		}
+	}
+	return s.verifyIntegrity(nil, false)
+}
+
+func (s Snapshot) verifyIntegrity(trustedKeys map[string]ed25519.PublicKey, requireSignature bool) error {
 	if s.Integrity == nil {
 		if requireSignature {
 			return fmt.Errorf("snapshot signature is required")

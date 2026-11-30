@@ -40,9 +40,9 @@ func (best *cachedCandidate) consider(s Snapshot, at time.Time) error {
 
 // Old sanitized names could belong to another scope. Import verified entries
 // without deleting or rewriting any file in that shared namespace.
-func (p *Provider) includeLegacyCache(best *cachedCandidate) error {
-	name := legacyCacheName(p.config.Project, p.config.Environment)
-	versions, err := cacheVersionsNamed(p.config.CacheDir, name)
+func (p *Provider) includeLegacyCache(config Config, floor int64, best *cachedCandidate) error {
+	name := legacyCacheName(config.Project, config.Environment)
+	versions, err := cacheVersionsNamed(config.CacheDir, name)
 	if err != nil {
 		return err
 	}
@@ -50,7 +50,7 @@ func (p *Provider) includeLegacyCache(best *cachedCandidate) error {
 		versions = append(versions, cacheVersion{name: name})
 	}
 	for _, v := range versions {
-		path := filepath.Join(p.config.CacheDir, v.name)
+		path := filepath.Join(config.CacheDir, v.name)
 		candidate, stored, err := p.readCacheSnapshot(path, "")
 		if err != nil {
 			var rejected *cacheRejectedError
@@ -58,6 +58,9 @@ func (p *Provider) includeLegacyCache(best *cachedCandidate) error {
 				continue
 			}
 			return err
+		}
+		if candidate.Revision <= floor {
+			continue
 		}
 		if v.revision != 0 {
 			if candidate.Revision != v.revision || !matchesLegacyCacheFingerprint(candidate, v.fingerprint) {

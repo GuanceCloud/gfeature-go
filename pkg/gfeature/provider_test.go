@@ -119,6 +119,8 @@ func TestProviderRefreshesSnapshotAndEmitsConfigurationChange(t *testing.T) {
 		OffVariant: "off",
 		Variants:   map[string]any{"on": true, "off": false},
 	}
+	initial = withSnapshotChecksum(t, initial)
+	updated = withSnapshotChecksum(t, updated)
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("If-None-Match") == initial.ETag {
 			writer.Header().Set("Content-Type", "application/json")

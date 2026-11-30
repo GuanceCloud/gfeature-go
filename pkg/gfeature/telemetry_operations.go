@@ -22,6 +22,10 @@ func (t *telemetryRuntime) startEvaluation(ctx context.Context, flagKey string) 
 		if resolution.ErrorCode != "" {
 			outcome = "error"
 			span.SetStatus(codes.Error, resolution.ErrorMessage)
+		} else if revision, ok := resolution.Metadata["gfeature.snapshot_revision"].(int64); ok && revision > 0 {
+			// Keep revision on traces rather than metric labels to avoid adding
+			// version cardinality to application evaluation counters.
+			span.SetAttributes(attribute.Int64("gfeature.snapshot_revision", revision))
 		}
 		attributes := append(base,
 			attribute.String("gfeature.outcome", outcome),
@@ -72,7 +76,11 @@ func (t *telemetryRuntime) startSSEConnection(ctx context.Context) (context.Cont
 }
 
 func (t *telemetryRuntime) recordSSEEvent(ctx context.Context, eventType string) {
-	attributes := t.attributes(attribute.String("gfeature.sse.event_type", eventType))
+	label := "other"
+	if eventType == "snapshot" {
+		label = "snapshot"
+	}
+	attributes := t.attributes(attribute.String("gfeature.sse.event_type", label))
 	t.sseEvents.Add(ctx, 1, metric.WithAttributes(attributes...))
 	trace.SpanFromContext(ctx).AddEvent("gfeature.sse.event", trace.WithAttributes(attributes...))
 }

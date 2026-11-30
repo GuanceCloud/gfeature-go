@@ -19,8 +19,8 @@ func TestSnapshotSealAndVerify(t *testing.T) {
 		t.Fatalf("integrity = %#v", snapshot.Integrity)
 	}
 	trusted := map[string]ed25519.PublicKey{"release-2026": publicKey}
-	if err := snapshot.VerifyIntegrity(trusted, true); err != nil {
-		t.Fatalf("VerifyIntegrity() error = %v", err)
+	if err := snapshot.VerifyIntegrity(trusted, true); err == nil {
+		t.Fatal("signed snapshots must be rejected")
 	}
 	if err := snapshot.VerifyIntegrity(map[string]ed25519.PublicKey{}, true); err == nil {
 		t.Fatal("VerifyIntegrity() accepted an unknown signing key")
@@ -76,33 +76,13 @@ func TestSnapshotChecksumUsesCanonicalJSON(t *testing.T) {
 	}
 }
 
-func TestProviderSigningKeyRotationKeepsCurrentSnapshotTrusted(t *testing.T) {
-	oldPublic, oldPrivate, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	newPublic, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestProviderRejectsSigningKeyUpdates(t *testing.T) {
 	snapshot := testSnapshot()
-	if err := snapshot.Seal("old", oldPrivate); err != nil {
-		t.Fatal(err)
-	}
-	provider, err := NewProvider(Config{
-		Project:                snapshot.Project,
-		Environment:            snapshot.Environment,
-		InitialSnapshot:        &snapshot,
-		RequireSignedSnapshots: true,
-		TrustedSigningKeys:     map[string]ed25519.PublicKey{"old": oldPublic},
-	})
+	provider, err := NewProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, InitialSnapshot: &snapshot})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := provider.UpdateTrustedSigningKeys(map[string]ed25519.PublicKey{"old": oldPublic, "new": newPublic}); err != nil {
-		t.Fatalf("add new key: %v", err)
-	}
-	if err := provider.UpdateTrustedSigningKeys(map[string]ed25519.PublicKey{"new": newPublic}); err == nil {
-		t.Fatal("removed the active signing key")
+	if err := provider.UpdateTrustedSigningKeys(nil); err == nil {
+		t.Fatal("accepted runtime trust update")
 	}
 }

@@ -39,6 +39,9 @@ func (s *Server) handleCORS(writer http.ResponseWriter, request *http.Request, p
 	requestedHeaders := strings.TrimSpace(request.Header.Get("Access-Control-Request-Headers"))
 	if requestedHeaders == "" {
 		requestedHeaders = "X-Token, X-Application-Id, Authorization, Content-Type, If-None-Match, Last-Event-ID, Traceparent, Tracestate, Baggage"
+	} else if !validCORSHeaderList(requestedHeaders) {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "CORS requested headers are invalid"})
+		return true
 	}
 	writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 	writer.Header().Set("Access-Control-Allow-Headers", requestedHeaders)
@@ -55,4 +58,23 @@ func (s *Server) corsOrigin(origin string) (string, bool) {
 	}
 	_, ok := s.allowedOrigins[strings.TrimSuffix(origin, "/")]
 	return origin, ok
+}
+
+func validCORSHeaderList(value string) bool {
+	if len(value) > 1024 {
+		return false
+	}
+	for _, item := range strings.Split(value, ",") {
+		name := strings.TrimSpace(item)
+		if name == "" {
+			return false
+		}
+		for i := 0; i < len(name); i++ {
+			c := name[i]
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+				return false
+			}
+		}
+	}
+	return true
 }

@@ -2,6 +2,7 @@ package gfeature
 
 import (
 	"fmt"
+	"log/slog"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -12,7 +13,7 @@ import (
 const instrumentationName = "github.com/GuanceCloud/gfeature-go/pkg/gfeature"
 
 // TelemetryConfig injects application-owned OpenTelemetry providers. GFeature
-// uses the global providers when these are nil and never installs exporters.
+// uses global providers when these are nil. DataKit mode owns its metrics.
 type TelemetryConfig struct {
 	Disabled       bool
 	TracerProvider trace.TracerProvider
@@ -21,6 +22,7 @@ type TelemetryConfig struct {
 
 type telemetryRuntime struct {
 	tracer trace.Tracer
+	direct *dataKitMeter
 
 	evaluations       metric.Int64Counter
 	evaluationLatency metric.Float64Histogram
@@ -36,7 +38,7 @@ type telemetryRuntime struct {
 	baseAttributes []attribute.KeyValue
 }
 
-func newTelemetry(config TelemetryConfig, project, environment string, mode Mode) (*telemetryRuntime, error) {
+func newTelemetry(config TelemetryConfig, project, environment string, mode Mode, logger *slog.Logger) (*telemetryRuntime, error) {
 	if config.Disabled {
 		return nil, nil
 	}
@@ -49,8 +51,18 @@ func newTelemetry(config TelemetryConfig, project, environment string, mode Mode
 		meterProvider = otel.GetMeterProvider()
 	}
 
-	meter := meterProvider.Meter(instrumentationName)
+	direct, err := configuredDataKitMeter(logger)
+	if err != nil {
+		return nil, err
+	}
+	var meter metric.Meter
+	if direct != nil {
+		meter = direct
+	} else {
+		meter = meterProvider.Meter(instrumentationName)
+	}
 	runtime := &telemetryRuntime{
+		direct: direct,
 		tracer: tracerProvider.Tracer(instrumentationName),
 		baseAttributes: []attribute.KeyValue{
 			attribute.String("gfeature.project", project),
@@ -59,7 +71,6 @@ func newTelemetry(config TelemetryConfig, project, environment string, mode Mode
 			attribute.String("feature_flag.provider.name", "gfeature"),
 		},
 	}
-	var err error
 	if runtime.evaluations, err = meter.Int64Counter("gfeature.evaluations", metric.WithDescription("Feature flag evaluations")); err != nil {
 		return nil, fmt.Errorf("create evaluation counter: %w", err)
 	}

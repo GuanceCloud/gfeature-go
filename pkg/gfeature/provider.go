@@ -74,22 +74,28 @@ type Provider struct {
 	operations      sync.WaitGroup
 	nextOpID        uint64
 	activeOps       map[uint64]context.CancelFunc
-	trustMu         sync.RWMutex
-	trustedKeys     map[string]ed25519.PublicKey
 
 	mu          sync.RWMutex
 	refreshGate chan struct{}
-	randomMu    sync.Mutex
-	snapshot    *Snapshot
-	loadedAt    time.Time
-	lastRefresh time.Time
-	stale       bool
-	source      SnapshotSource
-	lastError   string
-	lastErrorAt time.Time
-	lastErrorOp string
-	sseUp       bool
-	lastSSEAt   time.Time
+	// Serializes application of snapshot GETs and SSE authorization failures.
+	snapshotCommit sync.Mutex
+	cacheState     snapshotCacheState
+	cacheFault     bool
+	generation     uint64
+	empty          bool
+	blocked        bool
+	revoked        bool
+	randomMu       sync.Mutex
+	snapshot       *Snapshot
+	loadedAt       time.Time
+	lastRefresh    time.Time
+	stale          bool
+	source         SnapshotSource
+	lastError      string
+	lastErrorAt    time.Time
+	lastErrorOp    string
+	sseUp          bool
+	lastSSEAt      time.Time
 
 	events          chan openfeature.Event
 	eventsRequested bool
@@ -99,6 +105,9 @@ type Provider struct {
 }
 
 func NewProvider(config Config) (*Provider, error) {
+	if config.RequireSignedSnapshots || len(config.TrustedSigningKeys) != 0 {
+		return nil, fmt.Errorf("snapshot signing is disabled")
+	}
 	var initialSnapshot *Snapshot
 	if config.Mode == "" {
 		config.Mode = ModeLocalSnapshot
@@ -132,6 +141,9 @@ func NewProvider(config Config) (*Provider, error) {
 	}
 	if config.Project == "" || config.Environment == "" {
 		return nil, fmt.Errorf("project and environment are required")
+	}
+	if !validPathSegment(config.Project) || !validPathSegment(config.Environment) {
+		return nil, fmt.Errorf("project and environment must not be dot segments or contain control characters")
 	}
 	if config.RefreshInterval <= 0 {
 		config.RefreshInterval = 30 * time.Second
@@ -174,7 +186,6 @@ func NewProvider(config Config) (*Provider, error) {
 	if math.IsNaN(config.JitterRatio) || math.IsInf(config.JitterRatio, 0) || config.JitterRatio < 0 || config.JitterRatio > 1 {
 		return nil, fmt.Errorf("jitter ratio must be between 0 and 1")
 	}
-	config.TrustedSigningKeys = cloneSigningKeys(config.TrustedSigningKeys)
 	if config.Mode == ModeLocalSnapshot && config.Endpoint == "" && config.InitialSnapshot == nil && config.CacheDir == "" {
 		return nil, fmt.Errorf("local snapshot mode requires endpoint, initial snapshot, or cache directory")
 	}
@@ -208,7 +219,7 @@ func NewProvider(config Config) (*Provider, error) {
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	telemetry, err := newTelemetry(config.Telemetry, config.Project, config.Environment, config.Mode)
+	telemetry, err := newTelemetry(config.Telemetry, config.Project, config.Environment, config.Mode, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +228,6 @@ func NewProvider(config Config) (*Provider, error) {
 		client:       client,
 		streamClient: &streamClient,
 		logger:       logger,
-		trustedKeys:  cloneSigningKeys(config.TrustedSigningKeys),
 		refreshGate:  make(chan struct{}, 1),
 		events:       make(chan openfeature.Event, 16),
 		random:       rand.New(rand.NewSource(time.Now().UnixNano())),

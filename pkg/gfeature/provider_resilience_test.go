@@ -112,6 +112,7 @@ func TestCacheOnlyProviderEnforcesGeneratedAgeBeforeFileAge(t *testing.T) {
 	directory := t.TempDir()
 	snapshot := testSnapshot()
 	snapshot.GeneratedAt = time.Now().Add(-2 * time.Hour).Format(time.RFC3339)
+	snapshot = withSnapshotChecksum(t, snapshot)
 	data, err := json.Marshal(snapshot)
 	if err != nil {
 		t.Fatal(err)
@@ -157,13 +158,14 @@ func TestVerifiedSnapshotRepairsRejectedCache(t *testing.T) {
 
 	wrongScope := snapshot
 	wrongScope.Project = "other"
-	provider.saveCache(wrongScope)
+	provider.saveCache(withSnapshotChecksum(t, wrongScope))
 	if _, err := os.Stat(corrupt); err != nil {
 		t.Fatalf("rejected candidate modified cache: %v", err)
 	}
 
 	snapshot.Revision = 4
 	snapshot.ETag = "snapshot-4"
+	snapshot = withSnapshotChecksum(t, snapshot)
 	provider.saveCache(snapshot)
 	if _, err := os.Stat(corrupt); !os.IsNotExist(err) {
 		t.Fatalf("rejected cache was retained: %v", err)
@@ -185,7 +187,7 @@ func TestCacheRepairFailsClosedOnOperationalReadError(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	provider.saveCache(snapshot)
+	provider.saveCache(withSnapshotChecksum(t, snapshot))
 	if info, err := os.Stat(legacyPath); err != nil || !info.IsDir() {
 		t.Fatalf("operational cache error was overwritten: info=%v err=%v", info, err)
 	}
@@ -194,10 +196,17 @@ func TestCacheRepairFailsClosedOnOperationalReadError(t *testing.T) {
 	}
 }
 
-func TestNewlyTrustedSnapshotRepairsUntrustedCache(t *testing.T) {
+func TestChecksumSnapshotReplacesLegacySignedCache(t *testing.T) {
 	directory := t.TempDir()
 	snapshot := testSnapshot()
 	legacyPath := filepath.Join(directory, cacheName(snapshot.Project, snapshot.Environment))
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := snapshot.Seal("legacy", key); err != nil {
+		t.Fatal(err)
+	}
 	payload, err := json.Marshal(snapshot)
 	if err != nil {
 		t.Fatal(err)
@@ -205,20 +214,15 @@ func TestNewlyTrustedSnapshotRepairsUntrustedCache(t *testing.T) {
 	if err := os.WriteFile(legacyPath, payload, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
 	provider, err := NewProvider(Config{
 		Project: snapshot.Project, Environment: snapshot.Environment, CacheDir: directory,
-		RequireSignedSnapshots: true, TrustedSigningKeys: map[string]ed25519.PublicKey{"primary": publicKey},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	snapshot.Revision = 4
 	snapshot.ETag = "snapshot-4"
-	if err := snapshot.Seal("primary", privateKey); err != nil {
+	if err := snapshot.Seal("", nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -227,7 +231,7 @@ func TestNewlyTrustedSnapshotRepairsUntrustedCache(t *testing.T) {
 		t.Fatalf("untrusted legacy cache was retained: %v", err)
 	}
 	if cached := provider.snapshotFromCache(context.Background()); cached == nil || cached.Revision != 4 {
-		t.Fatalf("repaired signed cache = %#v", cached)
+		t.Fatalf("repaired checksum cache = %#v", cached)
 	}
 }
 
@@ -236,6 +240,7 @@ func TestSharedCacheNeverLetsOlderRevisionReplaceNewer(t *testing.T) {
 	newer := testSnapshot()
 	newer.Revision = 3
 	newer.ETag = "snapshot-3"
+	newer = withSnapshotChecksum(t, newer)
 	legacy, err := json.Marshal(newer)
 	if err != nil {
 		t.Fatal(err)
@@ -254,6 +259,7 @@ func TestSharedCacheNeverLetsOlderRevisionReplaceNewer(t *testing.T) {
 	older := newer
 	older.Revision = 2
 	older.ETag = "snapshot-2"
+	older = withSnapshotChecksum(t, older)
 	provider.saveCache(newer)
 	if _, _, revision, err := newestVersionedCachePath(provider.config); err != nil || revision != 3 {
 		t.Fatalf("same-revision save did not anchor legacy cache: revision=%d err=%v", revision, err)
@@ -279,9 +285,11 @@ func TestSharedCacheNeverLetsOlderRevisionReplaceNewer(t *testing.T) {
 	revision4 := newer
 	revision4.Revision = 4
 	revision4.ETag = "snapshot-4"
+	revision4 = withSnapshotChecksum(t, revision4)
 	revision5 := newer
 	revision5.Revision = 5
 	revision5.ETag = "snapshot-5"
+	revision5 = withSnapshotChecksum(t, revision5)
 	var writers sync.WaitGroup
 	writers.Add(2)
 	go func() { defer writers.Done(); provider.saveCache(revision4) }()
@@ -294,6 +302,7 @@ func TestSharedCacheNeverLetsOlderRevisionReplaceNewer(t *testing.T) {
 	legacy6 := newer
 	legacy6.Revision = 6
 	legacy6.ETag = "snapshot-6"
+	legacy6 = withSnapshotChecksum(t, legacy6)
 	legacyPayload, err := json.Marshal(legacy6)
 	if err != nil {
 		t.Fatal(err)
@@ -313,6 +322,7 @@ func TestSharedCacheNeverLetsOlderRevisionReplaceNewer(t *testing.T) {
 	revision7 := newer
 	revision7.Revision = 7
 	revision7.ETag = "snapshot-7"
+	revision7 = withSnapshotChecksum(t, revision7)
 	provider.saveCache(revision7)
 	selectedPath, selectedFingerprint, _, err := newestVersionedCachePath(provider.config)
 	if err != nil {
@@ -321,6 +331,7 @@ func TestSharedCacheNeverLetsOlderRevisionReplaceNewer(t *testing.T) {
 	revision8 := newer
 	revision8.Revision = 8
 	revision8.ETag = "snapshot-8"
+	revision8 = withSnapshotChecksum(t, revision8)
 	provider.saveCache(revision8)
 	if _, _, err := provider.readCacheSnapshot(selectedPath, selectedFingerprint); !os.IsNotExist(err) {
 		t.Fatalf("old selected cache path error = %v, want not exist", err)
@@ -340,7 +351,7 @@ func TestCollidingLegacyScopesRetainIndependentCaches(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		p.saveCache(candidate)
+		p.saveCache(withSnapshotChecksum(t, candidate))
 		providers = append(providers, p)
 	}
 	for i, p := range providers {
@@ -352,7 +363,7 @@ func TestCollidingLegacyScopesRetainIndependentCaches(t *testing.T) {
 
 func TestConcurrentFirstAnchorKeepsOldestObservedCacheAge(t *testing.T) {
 	directory := t.TempDir()
-	snapshot := testSnapshot()
+	snapshot := withSnapshotChecksum(t, testSnapshot())
 	legacyPath := filepath.Join(directory, cacheName(snapshot.Project, snapshot.Environment))
 	payload, err := json.Marshal(snapshot)
 	if err != nil {
@@ -398,7 +409,7 @@ func TestConcurrentFirstAnchorKeepsOldestObservedCacheAge(t *testing.T) {
 
 func TestCacheSelectionIsRecheckedAfterCleanup(t *testing.T) {
 	directory := t.TempDir()
-	revision7 := testSnapshot()
+	revision7 := withSnapshotChecksum(t, testSnapshot())
 	provider, err := NewProvider(Config{Project: revision7.Project, Environment: revision7.Environment, CacheDir: directory})
 	if err != nil {
 		t.Fatal(err)
@@ -417,6 +428,7 @@ func TestCacheSelectionIsRecheckedAfterCleanup(t *testing.T) {
 	revision8 := revision7
 	revision8.Revision = 8
 	revision8.ETag = "snapshot-8"
+	revision8 = withSnapshotChecksum(t, revision8)
 	provider.saveCache(revision8)
 	payload, err := io.ReadAll(opened)
 	if err != nil {
@@ -446,6 +458,7 @@ func TestVersionedCacheRejectsRevisionFilenameMismatch(t *testing.T) {
 	snapshot := testSnapshot()
 	snapshot.Revision = 3
 	snapshot.ETag = "snapshot-3"
+	snapshot = withSnapshotChecksum(t, snapshot)
 	provider, err := NewProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, CacheDir: directory})
 	if err != nil {
 		t.Fatal(err)

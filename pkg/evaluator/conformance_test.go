@@ -74,7 +74,7 @@ func TestIntegrityV1SharedVector(t *testing.T) {
 		t.Fatalf("integrity mismatch: checksum=%q signature=%q", vector.Snapshot.Integrity.Checksum, vector.Snapshot.Integrity.Signature)
 	}
 	publicKey := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
-	if err := vector.Snapshot.VerifyIntegrity(map[string]ed25519.PublicKey{vector.KeyID: publicKey}, true); err != nil {
+	if err := vector.Snapshot.verifyIntegrity(map[string]ed25519.PublicKey{vector.KeyID: publicKey}, true); err != nil {
 		t.Fatalf("verify shared vector: %v", err)
 	}
 }

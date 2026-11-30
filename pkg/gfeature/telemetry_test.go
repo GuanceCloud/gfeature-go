@@ -59,19 +59,33 @@ func TestProviderEmitsOpenTelemetrySignals(t *testing.T) {
 	}
 	spans := exporter.GetSpans()
 	var typedErrors int
+	foundObservedRevision := false
+	failedEvaluationHasNoRevision := false
 	for _, span := range spans {
 		attrs := attribute.NewSet(span.Attributes...)
 		key, _ := attrs.Value("gfeature.flag_key")
+		if span.Name == "gfeature.evaluate" && key.AsString() == "checkout.v2" {
+			revision, ok := attrs.Value("gfeature.snapshot_revision")
+			foundObservedRevision = ok && revision.AsInt64() == snapshot.Revision
+		}
 		if span.Name == "gfeature.evaluate" && key.AsString() == "fraction" {
 			outcome, _ := attrs.Value("gfeature.outcome")
 			code, _ := attrs.Value("gfeature.error_code")
 			if outcome.AsString() == "error" && code.AsString() == "TYPE_MISMATCH" {
 				typedErrors++
 			}
+			_, ok := attrs.Value("gfeature.snapshot_revision")
+			failedEvaluationHasNoRevision = !ok
 		}
 	}
 	if typedErrors != 1 {
 		t.Fatalf("got %d evaluation type errors, want one", typedErrors)
+	}
+	if !foundObservedRevision {
+		t.Fatal("successful evaluation span omitted the applied snapshot revision")
+	}
+	if !failedEvaluationHasNoRevision {
+		t.Fatal("failed default evaluation reported an applied snapshot revision")
 	}
 	foundSpan := false
 	for _, span := range spans {

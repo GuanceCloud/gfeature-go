@@ -153,23 +153,32 @@ func cacheVersionsNamed(directory, name string) ([]cacheVersion, error) {
 	prefix := name + ".revision-"
 	versions := make([]cacheVersion, 0, len(entries))
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
+		if version, ok := parseCacheVersion(entry.Name(), prefix); ok && !entry.IsDir() {
+			versions = append(versions, version)
 		}
-		body := strings.TrimSuffix(strings.TrimPrefix(entry.Name(), prefix), ".json")
-		separator := strings.LastIndexByte(body, '-')
-		if separator < 1 {
-			continue
-		}
-		revision, parseErr := strconv.ParseInt(body[:separator], 10, 64)
-		fingerprint := body[separator+1:]
-		decoded, decodeErr := hex.DecodeString(fingerprint)
-		if parseErr != nil || revision < 1 || decodeErr != nil || len(decoded) != sha256.Size || fingerprint != strings.ToLower(fingerprint) {
-			continue
-		}
-		versions = append(versions, cacheVersion{name: entry.Name(), revision: revision, fingerprint: fingerprint})
 	}
 	return versions, nil
+}
+
+func parseCacheVersion(name, prefix string) (cacheVersion, bool) {
+	body, ok := strings.CutPrefix(name, prefix)
+	if !ok {
+		return cacheVersion{}, false
+	}
+	body, ok = strings.CutSuffix(body, ".json")
+	if !ok {
+		return cacheVersion{}, false
+	}
+	number, fingerprint, ok := strings.Cut(body, "-")
+	if !ok {
+		return cacheVersion{}, false
+	}
+	revision, parseErr := strconv.ParseInt(number, 10, 64)
+	decoded, decodeErr := hex.DecodeString(fingerprint)
+	if parseErr != nil || revision < 1 || decodeErr != nil || len(decoded) != sha256.Size || fingerprint != strings.ToLower(fingerprint) {
+		return cacheVersion{}, false
+	}
+	return cacheVersion{name: name, revision: revision, fingerprint: fingerprint}, true
 }
 
 func snapshotCacheFingerprint(snapshot Snapshot) (string, error) {

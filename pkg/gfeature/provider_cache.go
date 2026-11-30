@@ -24,12 +24,24 @@ func (p *Provider) snapshotFromCache(ctx context.Context) *Snapshot {
 		return p.currentSnapshot()
 	}
 	defer p.releaseRefresh()
+	p.snapshotCommit.Lock()
+	defer p.snapshotCommit.Unlock()
+	if err := p.syncSnapshotCacheState(); err != nil {
+		p.logger.Warn("gfeature cache rejected", "error", err)
+		return nil
+	}
+	if p.revoked || p.cacheFault {
+		return nil
+	}
+	state := p.cacheState
 	var snapshot Snapshot
 	var loadedAt time.Time
-	for {
+	var lastErr error
+	for attempts := 0; attempts < 32; attempts++ {
 		var err error
 		snapshot, loadedAt, err = p.newestCacheSnapshot()
 		if errors.Is(err, errCacheChanged) {
+			lastErr = err
 			select {
 			case <-ctx.Done():
 				return p.currentSnapshot()
@@ -43,10 +55,22 @@ func (p *Provider) snapshotFromCache(ctx context.Context) *Snapshot {
 			}
 			return p.currentSnapshot()
 		}
+		lastErr = nil
 		break
+	}
+	if lastErr != nil {
+		p.logger.Warn("gfeature cache rejected", "error", lastErr)
+		return p.currentSnapshot()
 	}
 	if err := p.checkAndAdvanceSnapshot(ctx, snapshot); err != nil {
 		p.logger.Warn("gfeature cached snapshot rejected by revision guard", "error", err)
+		return p.currentSnapshot()
+	}
+	if err := p.syncSnapshotCacheState(); err != nil {
+		p.logger.Warn("gfeature cache rejected", "error", err)
+		return nil
+	}
+	if state != p.cacheState {
 		return p.currentSnapshot()
 	}
 	if err := p.publishCacheVersion(snapshot, loadedAt); err != nil {
@@ -67,14 +91,16 @@ func (p *Provider) snapshotFromCache(ctx context.Context) *Snapshot {
 	p.snapshot = &snapshot
 	p.loadedAt = loadedAt
 	p.source = SnapshotSourceCache
+	p.blocked = false
 	p.mu.Unlock()
 	return &snapshot
 }
 
 func (p *Provider) newestCacheSnapshot() (Snapshot, time.Time, error) {
-	path, fingerprint, versionRevision, versionErr := newestVersionedCachePath(p.config)
+	config, state := p.cacheConfig()
+	path, fingerprint, versionRevision, versionErr := newestVersionedCachePath(config)
 	var best cachedCandidate
-	if versionErr == nil {
+	if versionErr == nil && versionRevision > state.emptyRevision {
 		candidate, loadedAt, err := p.readCacheSnapshot(path, fingerprint)
 		if os.IsNotExist(err) {
 			return Snapshot{}, time.Time{}, errCacheChanged
@@ -85,7 +111,7 @@ func (p *Provider) newestCacheSnapshot() (Snapshot, time.Time, error) {
 		if candidate.Revision != versionRevision {
 			return Snapshot{}, time.Time{}, rejectCache(fmt.Errorf("cache revision filename mismatch"))
 		}
-		current, err := cacheSelectionCurrent(p.config, path, fingerprint, versionRevision)
+		current, err := cacheSelectionCurrent(config, path, fingerprint, versionRevision)
 		if os.IsNotExist(err) || (err == nil && !current) {
 			return Snapshot{}, time.Time{}, errCacheChanged
 		}
@@ -93,23 +119,27 @@ func (p *Provider) newestCacheSnapshot() (Snapshot, time.Time, error) {
 			return Snapshot{}, time.Time{}, err
 		}
 		best.snapshot, best.at = candidate, loadedAt
-	} else if !os.IsNotExist(versionErr) {
+	} else if versionErr != nil && !os.IsNotExist(versionErr) {
 		var conflict *cacheRevisionConflictError
 		if !errors.As(versionErr, &conflict) {
 			return Snapshot{}, time.Time{}, versionErr
 		}
-		best.conflict = conflict.revision
+		if conflict.revision > state.emptyRevision {
+			best.conflict = conflict.revision
+		}
 	}
-	base := filepath.Join(p.config.CacheDir, cacheName(p.config.Project, p.config.Environment))
+	base := filepath.Join(config.CacheDir, cacheName(config.Project, config.Environment))
 	candidate, at, err := p.readCacheSnapshot(base, "")
 	if err == nil {
-		if err := best.consider(candidate, at); err != nil {
-			return Snapshot{}, time.Time{}, err
+		if candidate.Revision > state.emptyRevision {
+			if err := best.consider(candidate, at); err != nil {
+				return Snapshot{}, time.Time{}, err
+			}
 		}
 	} else if !os.IsNotExist(err) && best.snapshot.Revision == 0 {
 		return Snapshot{}, time.Time{}, err
 	}
-	if err := p.includeLegacyCache(&best); err != nil {
+	if err := p.includeLegacyCache(config, state.emptyRevision, &best); err != nil {
 		return Snapshot{}, time.Time{}, err
 	}
 	if best.conflict > 0 && best.conflict >= best.snapshot.Revision {
@@ -122,6 +152,13 @@ func (p *Provider) newestCacheSnapshot() (Snapshot, time.Time, error) {
 }
 
 func (p *Provider) readCacheSnapshot(path, expectedFingerprint string) (Snapshot, time.Time, error) {
+	linkInfo, err := os.Lstat(path)
+	if err != nil {
+		return Snapshot{}, time.Time{}, err
+	}
+	if linkInfo.Mode()&os.ModeSymlink != 0 || !linkInfo.Mode().IsRegular() {
+		return Snapshot{}, time.Time{}, fmt.Errorf("cache path must be a regular file")
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return Snapshot{}, time.Time{}, err
@@ -130,6 +167,9 @@ func (p *Provider) readCacheSnapshot(path, expectedFingerprint string) (Snapshot
 	info, err := file.Stat()
 	if err != nil {
 		return Snapshot{}, time.Time{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return Snapshot{}, time.Time{}, fmt.Errorf("cache path must be a regular file")
 	}
 	if info.Size() > p.config.MaxPayloadBytes {
 		return Snapshot{}, time.Time{}, rejectCache(fmt.Errorf("cache exceeds %d bytes", p.config.MaxPayloadBytes))
@@ -170,7 +210,8 @@ func (p *Provider) readCacheSnapshot(path, expectedFingerprint string) (Snapshot
 }
 
 func (p *Provider) saveCache(snapshot Snapshot) {
-	if p.config.CacheDir == "" {
+	config, state := p.cacheConfig()
+	if config.CacheDir == "" || snapshot.Revision <= state.emptyRevision {
 		return
 	}
 	if err := p.validateSnapshot(snapshot); err != nil || snapshot.Project != p.config.Project || snapshot.Environment != p.config.Environment {
@@ -180,7 +221,7 @@ func (p *Provider) saveCache(snapshot Snapshot) {
 		p.logger.Warn("gfeature cache candidate rejected", "error", err)
 		return
 	}
-	if err := os.MkdirAll(p.config.CacheDir, 0o750); err != nil {
+	if err := os.MkdirAll(config.CacheDir, 0o750); err != nil {
 		p.logger.Warn("gfeature cache directory creation failed", "error", err)
 		return
 	}

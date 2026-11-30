@@ -139,7 +139,7 @@ func TestEvaluatorRolloutSignedFields(t *testing.T) {
 		if err := json.Unmarshal(payload, &decoded); err != nil {
 			t.Fatal(err)
 		}
-		if err := decoded.VerifyIntegrity(trusted, true); err != nil {
+		if err := decoded.verifyIntegrity(trusted, true); err != nil {
 			t.Fatal(err)
 		}
 		tampered := strings.Replace(string(payload), field.from, field.to, 1)
@@ -149,7 +149,7 @@ func TestEvaluatorRolloutSignedFields(t *testing.T) {
 		if err := json.Unmarshal([]byte(tampered), &decoded); err != nil {
 			t.Fatal(err)
 		}
-		if err := decoded.VerifyIntegrity(trusted, true); err == nil {
+		if err := decoded.verifyIntegrity(trusted, true); err == nil {
 			t.Fatalf("accepted tampered %s", field.from)
 		}
 	}

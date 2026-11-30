@@ -84,18 +84,39 @@ func (p *Provider) resolveRaw(ctx context.Context, flag string, defaultValue any
 	if p.config.Mode == ModeRemoteOFREP {
 		return p.remoteResolve(ctx, flag, defaultValue, normalizedContext)
 	}
-	snapshot, loadedAt, stale := p.snapshotState()
+	p.mu.RLock()
+	snapshot, loadedAt, lastRefresh := p.snapshot, p.loadedAt, p.lastRefresh
+	stale, empty, blocked := p.stale, p.empty, p.blocked
+	cacheState := p.cacheState
+	p.mu.RUnlock()
+	if blocked {
+		return evaluator.NewErrorResolution(defaultValue, ErrorProviderNotReady, "provider must confirm a usable snapshot")
+	}
+	if p.config.CacheDir != "" {
+		persisted, err := readSnapshotCacheState(p.cacheStateDir())
+		if err != nil || persisted.epoch != cacheState.epoch || persisted.emptyRevision < cacheState.emptyRevision ||
+			(snapshot != nil && snapshot.Revision <= persisted.emptyRevision) ||
+			(empty && persisted.emptyRevision != cacheState.emptyRevision) {
+			return evaluator.NewErrorResolution(defaultValue, ErrorProviderNotReady, "provider must confirm a usable snapshot")
+		}
+	}
+	if empty {
+		return evaluator.NewErrorResolution(defaultValue, ErrorFlagNotFound, "published snapshot view is empty")
+	}
 	if snapshot == nil {
 		return evaluator.NewErrorResolution(defaultValue, ErrorProviderNotReady, "provider has no usable snapshot")
 	}
+	if stale {
+		if lastRefresh.IsZero() {
+			lastRefresh = loadedAt
+		}
+		age := time.Since(lastRefresh)
+		if age < 0 || age > p.config.MaxStale {
+			return evaluator.NewErrorResolution(defaultValue, ErrorGeneral, "snapshot exceeded max stale duration")
+		}
+	}
 	resolution := snapshot.Evaluate(flag, defaultValue, normalizedContext)
 	if stale {
-		if lastRefresh := p.lastRefreshAt(); p.config.MaxStale > 0 && !lastRefresh.IsZero() {
-			age := time.Since(lastRefresh)
-			if age < 0 || age > p.config.MaxStale {
-				return evaluator.NewErrorResolution(defaultValue, ErrorGeneral, "snapshot exceeded max stale duration")
-			}
-		}
 		if resolution.ErrorCode == "" {
 			resolution.Reason = ReasonStale
 		}
@@ -331,6 +352,9 @@ func floatAsInt(value float64) (int64, bool) {
 }
 
 func flagEvaluationURL(endpoint, flag string) (string, error) {
+	if !validPathSegment(flag) {
+		return "", fmt.Errorf("invalid flag key")
+	}
 	base, err := url.Parse(endpoint)
 	if err != nil {
 		return "", err

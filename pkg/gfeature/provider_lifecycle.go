@@ -195,13 +195,15 @@ func (p *Provider) initialize(ctx context.Context) error {
 		p.mu.Unlock()
 		return nil
 	}
-	if current := p.currentSnapshot(); current != nil {
+	p.snapshotFromCache(ctx)
+	current := p.currentSnapshot()
+	if current != nil {
 		if err := p.checkAndAdvanceSnapshot(ctx, *current); err != nil {
 			return fmt.Errorf("initial snapshot: %w", err)
 		}
 	}
 
-	if p.snapshotFromCache(ctx) == nil && p.currentSnapshot() == nil && p.config.Endpoint == "" {
+	if current == nil && p.config.Endpoint == "" {
 		return fmt.Errorf("no valid snapshot is available")
 	}
 	if p.config.Endpoint != "" {
@@ -225,7 +227,7 @@ func (p *Provider) initialize(ctx context.Context) error {
 		cacheOnly := p.source == SnapshotSourceCache
 		p.mu.RUnlock()
 		if cacheOnly {
-			p.markRefreshFailure(fmt.Errorf("using cached snapshot without an endpoint"), false)
+			p.markRefreshFailure(fmt.Errorf("using cached snapshot without an endpoint"), true, false)
 		}
 	}
 	return nil
@@ -312,6 +314,9 @@ func (p *Provider) finishShutdown(run *providerRun) {
 		<-run.done
 	}
 	p.operations.Wait()
+	if p.telemetry != nil && p.telemetry.direct != nil {
+		p.telemetry.direct.flush()
+	}
 	p.setSSEConnected(false)
 	p.lifecycleMu.Lock()
 	p.run = nil

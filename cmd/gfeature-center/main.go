@@ -19,7 +19,7 @@ import (
 )
 
 func main() {
-	listen := flag.String("listen", ":8080", "HTTP listen address")
+	listen := flag.String("listen", "127.0.0.1:8080", "HTTP listen address")
 	seedPath := flag.String("seed", "", "JSON snapshot seed file")
 	clientToken := flag.String("client-token", "", "DataWay mock workspace client token")
 	apiKey := flag.String("api-key", "", "optional runtime API key")

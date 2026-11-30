@@ -129,7 +129,7 @@ func TestSnapshotRevisionGuardAdvancesBeforeCacheInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writer.saveCache(snapshot)
+	writer.saveCache(withSnapshotChecksum(t, snapshot))
 	guard := &memoryRevisionGuard{}
 	reader, err := NewProvider(Config{
 		Project: snapshot.Project, Environment: snapshot.Environment, CacheDir: directory,

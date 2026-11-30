@@ -3,6 +3,8 @@ package center
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
 	"testing"
 )
 
@@ -15,11 +17,21 @@ func TestStoreSignsEveryPublishedSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	trusted := map[string]ed25519.PublicKey{"primary": publicKey}
-	initial := store.Snapshot()
-	if err := initial.VerifyIntegrity(trusted, true); err != nil {
-		t.Fatalf("initial signature error = %v", err)
+	verify := func(checksum, signature string) {
+		digest, err := hex.DecodeString(checksum)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sig, err := base64.StdEncoding.DecodeString(signature)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ed25519.Verify(publicKey, digest, sig) {
+			t.Fatal("invalid mock publisher signature")
+		}
 	}
+	initial := store.Snapshot()
+	verify(initial.Integrity.Checksum, initial.Integrity.Signature)
 	published, err := store.Publish()
 	if err != nil {
 		t.Fatal(err)
@@ -27,7 +39,5 @@ func TestStoreSignsEveryPublishedSnapshot(t *testing.T) {
 	if published.Revision != initial.Revision+1 {
 		t.Fatalf("published revision = %d", published.Revision)
 	}
-	if err := published.VerifyIntegrity(trusted, true); err != nil {
-		t.Fatalf("published signature error = %v", err)
-	}
+	verify(published.Integrity.Checksum, published.Integrity.Signature)
 }

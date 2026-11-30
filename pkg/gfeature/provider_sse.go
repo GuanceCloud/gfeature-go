@@ -62,13 +62,18 @@ func (p *Provider) consumeSSE(parent context.Context) (connectedAt time.Time, er
 		return time.Time{}, err
 	}
 	request.Header.Set("Accept", "text/event-stream")
+	state, err := p.snapshotRequestState()
+	if err != nil {
+		handshakeTimer.Stop()
+		return time.Time{}, err
+	}
 	if err := p.authorize(request); err != nil {
 		handshakeTimer.Stop()
 		return time.Time{}, err
 	}
 	injectTraceContext(request)
-	if snapshot := p.currentSnapshot(); snapshot != nil {
-		request.Header.Set("Last-Event-ID", strconv.FormatInt(snapshot.Revision, 10))
+	if revision := p.Diagnostics().Revision; revision != 0 {
+		request.Header.Set("Last-Event-ID", strconv.FormatInt(revision, 10))
 	}
 	response, err := p.streamClient.Do(request)
 	if err != nil {
@@ -87,12 +92,28 @@ func (p *Provider) consumeSSE(parent context.Context) (connectedAt time.Time, er
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
+		if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+			// Restore a deadline for the error body after stopping the handshake timer.
+			bodyTimer := time.AfterFunc(p.config.Timeout, func() { cancelRequest(context.DeadlineExceeded) })
+			defer bodyTimer.Stop()
+			failure := readSnapshotHTTPFailure(response)
+			if failure.revoked {
+				return time.Time{}, p.applySnapshotRevocation(parent, state, failure.err, true)
+			}
+			if failure.invalidateCache {
+				return time.Time{}, p.applySnapshotBlock(parent, state, failure.err, true)
+			}
+		}
 		return time.Time{}, fmt.Errorf("SSE endpoint returned %s", response.Status)
 	}
 	connectedAt = time.Now()
 	p.setSSEConnected(true)
 	p.clearError("sse")
 	defer p.setSSEConnected(false)
+
+	readIdleTimeout := max(p.config.Timeout, 60*time.Second)
+	idleTimer := time.AfterFunc(readIdleTimeout, func() { cancelRequest(context.DeadlineExceeded) })
+	defer idleTimer.Stop()
 
 	scanner := bufio.NewScanner(response.Body)
 	scanner.Buffer(make([]byte, 4096), p.config.MaxSSEEventBytes)
@@ -113,6 +134,7 @@ func (p *Provider) consumeSSE(parent context.Context) (connectedAt time.Time, er
 		return err
 	}
 	for scanner.Scan() {
+		idleTimer.Reset(readIdleTimeout)
 		line := scanner.Text()
 		if line == "" {
 			if err := dispatch(); err != nil {

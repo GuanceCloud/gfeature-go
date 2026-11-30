@@ -34,6 +34,13 @@ func secureHTTPClient(input *http.Client, timeout time.Duration) *http.Client {
 	return &client
 }
 
+func validPathSegment(segment string) bool {
+	if segment == "" || segment == "." || segment == ".." {
+		return false
+	}
+	return !strings.ContainsAny(segment, "\r\n\x00")
+}
+
 func endpointPath(endpoint string, segments ...string) (string, error) {
 	base, err := url.Parse(endpoint)
 	if err != nil {
