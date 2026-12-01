@@ -165,20 +165,26 @@ func (s *Server) dataWayRuntime(w http.ResponseWriter, r *http.Request, parts []
 		http.NotFound(w, r)
 		return
 	}
-	q := r.URL.Query()
-	token := q.Get("token")
-	if token == "" {
-		token = r.Header.Get("X-Token")
-	}
-	if !tokenMatches(s.clientToken, token) {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid client token"})
+	tokens := r.Header.Values("X-Token")
+	if len(tokens) != 1 || tokens[0] == "" || len(tokens[0]) > 8192 || strings.ContainsAny(tokens[0], " ,\t\r\n") {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"errorCode": "UNAUTHENTICATED"})
 		return
 	}
-	project, environment := s.store.Scope()
-	if q.Get("project") != project || q.Get("environment") != environment {
+	requestedEnvironment, ok := dataWayEnvironment(r.URL.RawQuery)
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"errorCode": "INVALID_SCOPE"})
+		return
+	}
+	if !tokenMatches(s.clientToken, tokens[0]) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"errorCode": "UNAUTHENTICATED"})
+		return
+	}
+	_, environment := s.store.Scope()
+	if requestedEnvironment != environment {
 		http.NotFound(w, r)
 		return
 	}
+	w.Header().Add("Vary", "X-Token, X-Application-Id")
 	if r.Method == http.MethodGet && len(parts) == 1 {
 		switch parts[0] {
 		case "healthz":
@@ -201,4 +207,25 @@ func (s *Server) dataWayRuntime(w http.ResponseWriter, r *http.Request, parts []
 		return
 	}
 	http.NotFound(w, r)
+}
+
+// dataWayEnvironment validates the runtime query and returns the environment used by the reader.
+func dataWayEnvironment(raw string) (string, bool) {
+	if len(raw) > 8192 {
+		return "", false
+	}
+	q, err := url.ParseQuery(raw)
+	if err != nil || q.Has("token") {
+		return "", false
+	}
+	for _, key := range []string{"environment", "project"} {
+		values, present := q[key]
+		if key == "project" && !present {
+			continue
+		}
+		if len(values) != 1 || values[0] == "" || len(values[0]) > 256 || strings.ContainsAny(values[0], "\r\n\t") {
+			return "", false
+		}
+	}
+	return q.Get("environment"), len(q["to_headless"]) == 1 && q.Get("to_headless") == "true"
 }

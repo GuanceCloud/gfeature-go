@@ -19,7 +19,9 @@ func (p *Provider) authorize(request *http.Request) error {
 	if p.config.ClientToken != "" {
 		token = p.config.ClientToken
 		q := request.URL.Query()
-		q.Set("project", p.config.Project)
+		if p.config.Project != "" {
+			q.Set("project", p.config.Project)
+		}
 		q.Set("environment", p.config.Environment)
 		q.Set("to_headless", "true")
 		request.URL.RawQuery = q.Encode()

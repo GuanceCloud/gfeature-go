@@ -186,8 +186,7 @@ func (p *Provider) removeInvalidatedCache(config Config, floor int64) error {
 			var snapshot Snapshot
 			parseErr := decodeJSONLimit(file, config.MaxPayloadBytes, &snapshot)
 			file.Close()
-			if parseErr != nil || snapshot.Project != config.Project ||
-				snapshot.Environment != config.Environment || snapshot.Revision > floor {
+			if parseErr != nil || !config.matchesScope(snapshot) || snapshot.Revision > floor {
 				continue
 			}
 		default:

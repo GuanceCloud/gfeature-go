@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 
@@ -289,11 +288,16 @@ func TestDataWayWorkspaceScope(t *testing.T) {
 		project, token string
 		want           int
 	}{
-		{"checkout", "client-example", http.StatusNotModified},
-		{"checkout", "invalid", http.StatusUnauthorized},
-		{"other-project", "client-example", http.StatusNotFound},
+		{"&project=checkout", "client-example", http.StatusNotModified},
+		{"", "client-example", http.StatusNotModified},
+		{"&project=", "client-example", http.StatusBadRequest},
+		{"&project=checkout&project=checkout", "client-example", http.StatusBadRequest},
+		{"", "invalid", http.StatusUnauthorized},
+		{"&project=growth-experiment", "client-example", http.StatusNotModified},
+		{"&project=a%09b", "client-example", http.StatusBadRequest},
+		{"&project=" + strings.Repeat("x", 257), "client-example", http.StatusBadRequest},
 	} {
-		req, err := http.NewRequest(http.MethodGet, server.URL+"/v1/gfeature/snapshot?to_headless=true&environment=test&project="+url.QueryEscape(tc.project), nil)
+		req, err := http.NewRequest(http.MethodGet, server.URL+"/v1/gfeature/snapshot?to_headless=true&environment=test"+tc.project, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -308,5 +312,45 @@ func TestDataWayWorkspaceScope(t *testing.T) {
 		if resp.StatusCode != tc.want {
 			t.Fatalf("status=%d, want %d", resp.StatusCode, tc.want)
 		}
+	}
+}
+
+func TestDataWayRuntimeRequestContract(t *testing.T) {
+	store, err := NewStore(testCenterSnapshot(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewServer(store, WithDataWay("client-example")).Handler()
+	const valid = "environment=test&to_headless=true"
+	for _, tc := range []struct {
+		name, query string
+		tokens      []string
+		want        int
+	}{
+		{"valid", valid, []string{"client-example"}, 200},
+		{"missing header", valid + "&token=client-example", nil, 401},
+		{"duplicate header", valid, []string{"client-example", "client-example"}, 401},
+		{"query credential", valid + "&token=", []string{"client-example"}, 400},
+		{"no environment", "to_headless=true", []string{"client-example"}, 400},
+		{"repeated environment", valid + "&environment=test", []string{"client-example"}, 400},
+		{"invalid environment", "environment=%09&to_headless=true", []string{"client-example"}, 400},
+		{"unknown environment", "environment=other&to_headless=true", []string{"client-example"}, 404},
+		{"no headless flag", "environment=test", []string{"client-example"}, 400},
+		{"wrong headless flag", "environment=test&to_headless=false", []string{"client-example"}, 400},
+		{"duplicate headless flag", valid + "&to_headless=true", []string{"client-example"}, 400},
+		{"malformed query", valid + "&project=%ZZ", []string{"client-example"}, 400},
+		{"oversize query", valid + "&extra=" + strings.Repeat("x", 8192), []string{"client-example"}, 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/v1/gfeature/healthz?"+tc.query, nil)
+			for _, token := range tc.tokens {
+				req.Header.Add("X-Token", token)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("status=%d, want %d", rec.Code, tc.want)
+			}
+		})
 	}
 }

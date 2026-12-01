@@ -185,7 +185,7 @@ func (p *Provider) readCacheSnapshot(path, expectedFingerprint string) (Snapshot
 	if err := p.validateSnapshot(snapshot); err != nil {
 		return Snapshot{}, time.Time{}, rejectCache(err)
 	}
-	if snapshot.Project != p.config.Project || snapshot.Environment != p.config.Environment {
+	if !p.config.matchesScope(snapshot) {
 		return Snapshot{}, time.Time{}, rejectCache(fmt.Errorf("cache snapshot scope mismatch"))
 	}
 	if expectedFingerprint != "" {
@@ -214,7 +214,7 @@ func (p *Provider) saveCache(snapshot Snapshot) {
 	if config.CacheDir == "" || snapshot.Revision <= state.emptyRevision {
 		return
 	}
-	if err := p.validateSnapshot(snapshot); err != nil || snapshot.Project != p.config.Project || snapshot.Environment != p.config.Environment {
+	if err := p.validateSnapshot(snapshot); err != nil || !p.config.matchesScope(snapshot) {
 		if err == nil {
 			err = fmt.Errorf("snapshot cache scope mismatch")
 		}

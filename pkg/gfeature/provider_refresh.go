@@ -151,8 +151,8 @@ func (p *Provider) fetchSnapshot(parent context.Context, emitEvents bool) error 
 		if err := p.validateSnapshot(snapshot); err != nil {
 			return p.applySnapshotFailure(parent, state, fmt.Errorf("validate snapshot: %w", err), false, emitEvents)
 		}
-		if snapshot.Project != p.config.Project || snapshot.Environment != p.config.Environment {
-			return p.applySnapshotFailure(parent, state, fmt.Errorf("snapshot scope does not match the requested project and environment"), false, emitEvents)
+		if !p.config.matchesScope(snapshot) {
+			return p.applySnapshotFailure(parent, state, fmt.Errorf("snapshot scope mismatch (project %q, environment %q)", snapshot.Project, snapshot.Environment), false, emitEvents)
 		}
 		if etag := response.Header.Get("ETag"); etag != "" && etag != snapshot.ETag {
 			return p.applySnapshotFailure(parent, state, fmt.Errorf("snapshot response ETag does not match the signed document"), false, emitEvents)

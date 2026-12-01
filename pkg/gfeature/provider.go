@@ -27,7 +27,7 @@ const (
 
 type Config struct {
 	Endpoint                 string
-	Project                  string
+	Project                  string // Optional business name with DataWay, snapshot project with a direct Center.
 	Environment              string
 	ClientToken              string
 	APIKey                   string
@@ -53,6 +53,10 @@ type Config struct {
 	SnapshotRevisionGuard    SnapshotRevisionGuard
 	TrackingHandler          TrackingHandler
 	Telemetry                TelemetryConfig
+}
+
+func (c Config) matchesScope(s Snapshot) bool {
+	return c.Environment == s.Environment && (c.ClientToken != "" || c.Project == s.Project)
 }
 
 type Provider struct {
@@ -139,10 +143,13 @@ func NewProvider(config Config) (*Provider, error) {
 		digest := sha256.Sum256([]byte(config.Endpoint + "\x00" + config.APIKey))
 		config.CacheDir = filepath.Join(config.CacheDir, fmt.Sprintf("direct-%x", digest))
 	}
-	if config.Project == "" || config.Environment == "" {
-		return nil, fmt.Errorf("project and environment are required")
+	if config.Environment == "" {
+		return nil, fmt.Errorf("environment is required")
 	}
-	if !validPathSegment(config.Project) || !validPathSegment(config.Environment) {
+	if config.Project == "" && config.ClientToken == "" {
+		return nil, fmt.Errorf("project is required for direct Center access")
+	}
+	if (config.Project != "" && !validPathSegment(config.Project)) || !validPathSegment(config.Environment) {
 		return nil, fmt.Errorf("project and environment must not be dot segments or contain control characters")
 	}
 	if config.RefreshInterval <= 0 {
@@ -199,8 +206,8 @@ func NewProvider(config Config) (*Provider, error) {
 		if err := validateProviderSnapshot(*config.InitialSnapshot, config); err != nil {
 			return nil, fmt.Errorf("initial snapshot: %w", err)
 		}
-		if config.InitialSnapshot.Project != config.Project || config.InitialSnapshot.Environment != config.Environment {
-			return nil, fmt.Errorf("initial snapshot scope is %s/%s, want %s/%s", config.InitialSnapshot.Project, config.InitialSnapshot.Environment, config.Project, config.Environment)
+		if !config.matchesScope(*config.InitialSnapshot) {
+			return nil, fmt.Errorf("initial snapshot scope mismatch (project %q, environment %q)", config.InitialSnapshot.Project, config.InitialSnapshot.Environment)
 		}
 		cloned, err := cloneSnapshotJSON(*config.InitialSnapshot)
 		if err != nil {
