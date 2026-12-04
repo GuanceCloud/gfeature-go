@@ -20,9 +20,11 @@ const instrumentationName = "github.com/GuanceCloud/gfeature-go/pkg/gfeature"
 // TelemetryConfig injects application-owned OpenTelemetry providers. GFeature
 // uses global providers when these are nil. DataKit mode owns its metrics.
 type TelemetryConfig struct {
-	Disabled       bool
-	TracerProvider trace.TracerProvider
-	MeterProvider  metric.MeterProvider
+	// MetricMetadataKeys selects additional original evaluation metadata keys for metrics.
+	MetricMetadataKeys []string
+	Disabled           bool
+	TracerProvider     trace.TracerProvider
+	MeterProvider      metric.MeterProvider
 	// Deprecated: export acknowledgements are no longer required.
 	ExportedPipelines func() []string
 }
@@ -44,7 +46,8 @@ type telemetryRuntime struct {
 	hookInvocations   metric.Int64Counter
 	trackingEvents    metric.Int64Counter
 
-	baseAttributes []attribute.KeyValue
+	metricMetadataKeys map[string]bool
+	baseAttributes     []attribute.KeyValue
 }
 
 func newTelemetry(config TelemetryConfig, project, environment string, mode Mode, logger *slog.Logger) (*telemetryRuntime, error) {
@@ -71,10 +74,11 @@ func newTelemetry(config TelemetryConfig, project, environment string, mode Mode
 		meter = meterProvider.Meter(instrumentationName)
 	}
 	runtime := &telemetryRuntime{
-		direct:            direct,
-		metricsConfigured: direct != nil || config.MeterProvider != nil || datawayMetricsConfigured(),
-		logs:              global.GetLoggerProvider().Logger(instrumentationName),
-		tracer:            tracerProvider.Tracer(instrumentationName),
+		metricMetadataKeys: metricMetadataKeys(config.MetricMetadataKeys),
+		direct:             direct,
+		metricsConfigured:  direct != nil || config.MeterProvider != nil || datawayMetricsConfigured(),
+		logs:               global.GetLoggerProvider().Logger(instrumentationName),
+		tracer:             tracerProvider.Tracer(instrumentationName),
 		baseAttributes: []attribute.KeyValue{
 			attribute.String("gfeature.project", project),
 			attribute.String("gfeature.environment", environment),

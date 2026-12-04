@@ -66,7 +66,7 @@ func TestProviderEmitsOpenTelemetrySignals(t *testing.T) {
 		attrs := attribute.NewSet(span.Attributes...)
 		key, _ := attrs.Value("gfeature.flag_key")
 		if span.Name == "gfeature.evaluate" && key.AsString() == "checkout.v2" {
-			revision, ok := attrs.Value("gfeature.snapshot_revision")
+			revision, ok := attrs.Value("gfeature_snapshot_revision")
 			foundObservedRevision = ok && revision.AsInt64() == snapshot.Revision
 		}
 		if span.Name == "gfeature.evaluate" && key.AsString() == "fraction" {
@@ -75,7 +75,7 @@ func TestProviderEmitsOpenTelemetrySignals(t *testing.T) {
 			if outcome.AsString() == "error" && code.AsString() == "TYPE_MISMATCH" {
 				typedErrors++
 			}
-			_, ok := attrs.Value("gfeature.snapshot_revision")
+			_, ok := attrs.Value("gfeature_snapshot_revision")
 			failedEvaluationHasNoRevision = !ok
 		}
 	}

@@ -23,10 +23,6 @@ func (t *telemetryRuntime) startEvaluation(ctx context.Context, flagKey string) 
 		if resolution.ErrorCode != "" {
 			outcome = "error"
 			span.SetStatus(codes.Error, resolution.ErrorMessage)
-		} else if revision, ok := resolution.Metadata["gfeature.snapshot_revision"].(int64); ok && revision > 0 {
-			// Keep revision on traces rather than metric labels to avoid adding
-			// version cardinality to application evaluation counters.
-			span.SetAttributes(attribute.Int64("gfeature.snapshot_revision", revision))
 		}
 		attributes := append(base,
 			attribute.String("gfeature.outcome", outcome),
@@ -36,8 +32,19 @@ func (t *telemetryRuntime) startEvaluation(ctx context.Context, flagKey string) 
 			attribute.String("feature_flag.result.variant", resolution.Variant),
 			attribute.String("error.type", resolution.ErrorCode),
 		)
-		t.evaluations.Add(ctx, 1, metric.WithAttributes(attributes...))
-		t.evaluationLatency.Record(ctx, elapsedMilliseconds(started), metric.WithAttributes(attributes...))
+		metricAttrs := append([]attribute.KeyValue(nil), attributes...)
+		for key, value := range resolution.Metadata {
+			attr, ok := metadataAttribute(key, value)
+			if !ok {
+				continue
+			}
+			attributes = append(attributes, attr)
+			if t.metricMetadataKeys[key] && (attr.Value.Type() != attribute.STRING || len(attr.Value.AsString()) <= 512) {
+				metricAttrs = append(metricAttrs, attr)
+			}
+		}
+		t.evaluations.Add(ctx, 1, metric.WithAttributes(metricAttrs...))
+		t.evaluationLatency.Record(ctx, elapsedMilliseconds(started), metric.WithAttributes(metricAttrs...))
 		span.SetAttributes(attributes[len(base):]...)
 		var record otellog.Record
 		record.SetTimestamp(time.Now())

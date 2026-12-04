@@ -3,7 +3,7 @@
 Go 1.26+ OpenFeature Provider for GFeature. To add the published provider, run this command from your application's Go module.
 
 ```sh
-go get github.com/GuanceCloud/gfeature-go/pkg/gfeature@v0.5.0
+go get github.com/GuanceCloud/gfeature-go/pkg/gfeature@v0.6.0
 ```
 
 To read your published flag, follow the [local and remote examples](#local-and-remote-evaluation).
@@ -37,7 +37,7 @@ Choose the setup that matches your service:
 
 ## OpenTelemetry
 
-Download the example with `git clone --branch v0.5.0 --depth 1 https://github.com/GuanceCloud/gfeature-go.git` and run `cd gfeature-go`. Run it after completing the [DataWay setup](#connect-to-dataway). It starts the OTel exporters and evaluates the Boolean flag selected by `FLAG_KEY` for `TARGETING_KEY`.
+Download the example with `git clone --branch v0.6.0 --depth 1 https://github.com/GuanceCloud/gfeature-go.git` and run `cd gfeature-go`. Run it after completing the [DataWay setup](#connect-to-dataway). It starts the OTel exporters and evaluates the Boolean flag selected by `FLAG_KEY` for `TARGETING_KEY`.
 
 ```sh
 go run ./cmd/read-flag
@@ -71,6 +71,8 @@ For A/B reporting, repeated evaluations by the same user each increment
 `gfeature.tracking.events` by one with its tracking name and outcome. To count
 payments by group or sum revenue, pass the evaluated variant and payment
 value to your business analytics through the tracking handler.
+
+SDK 0.6.0 adds result metadata to evaluation logs and spans. Metrics can be grouped by flag version and snapshot revision. [Metadata fields and additional metric dimensions](docs/sdk-setup.md#evaluation-metadata)
 
 **Flag evaluation attributes** are present on both evaluation metrics and
 the `gfeature.evaluate` span when a resolution is recorded.
