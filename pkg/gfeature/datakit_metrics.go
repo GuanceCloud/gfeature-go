@@ -135,7 +135,7 @@ func (m *dataKitMeter) record(name string, value float64, attrs attribute.Set, h
 		s = &metricSeries{name: name, tags: tags, histogram: histogram, min: value, max: value}
 		m.series[key] = s
 		if m.timer == nil {
-			m.timer = time.AfterFunc(10*time.Second, m.flush)
+			m.timer = time.AfterFunc(time.Second, m.flush)
 		}
 	}
 	s.sum += value
@@ -178,10 +178,10 @@ func (m *dataKitMeter) flush() {
 				if i < len(durationBounds) {
 					tags["le"] = strconv.Itoa(durationBounds[i])
 				}
-				points = append(points, metricPoint{"gfeature", tags, map[string]float64{s.name + "_bucket": float64(count)}, stamp})
+				points = append(points, metricPoint{"otel_service", tags, map[string]float64{s.name + "_bucket": float64(count)}, stamp})
 			}
 		}
-		points = append(points, metricPoint{"gfeature", s.tags, fields, stamp})
+		points = append(points, metricPoint{"otel_service", s.tags, fields, stamp})
 	}
 	body, err := json.Marshal(points)
 	if err != nil {

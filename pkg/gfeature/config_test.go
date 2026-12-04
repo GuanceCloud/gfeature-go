@@ -15,7 +15,7 @@ func TestDirectCacheScopeIncludesCenterAndCredential(t *testing.T) {
 	root := t.TempDir()
 	scope := func(endpoint, key string) string {
 		t.Helper()
-		provider, err := NewProvider(Config{Project: "demo", Environment: "test", Endpoint: endpoint, APIKey: key, CacheDir: root})
+		provider, err := newTestProvider(Config{Project: "demo", Environment: "test", Endpoint: endpoint, APIKey: key, CacheDir: root})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -53,17 +53,17 @@ func TestLoadConfigFromEnvRuntimeSettings(t *testing.T) {
 }
 
 func TestProviderRejectsNonFiniteJitter(t *testing.T) {
-	_, err := NewProvider(Config{
+	_, err := newTestProvider(Config{
 		Endpoint: "https://flags.example.test", Project: "demo", Environment: "test",
 		JitterRatio: math.NaN(),
 	})
 	if err == nil || !strings.Contains(err.Error(), "jitter ratio") {
-		t.Fatalf("NewProvider() error = %v", err)
+		t.Fatalf("newTestProvider() error = %v", err)
 	}
 }
 
 func TestProviderCanDisableJitter(t *testing.T) {
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Endpoint: "https://flags.example.test", Project: "demo", Environment: "test",
 		DisableJitter: true,
 	})
@@ -92,9 +92,9 @@ func TestProviderRejectsUnsafeEndpoints(t *testing.T) {
 		"https://flags.example.test?token=secret",
 		"file:///tmp/snapshot.json",
 	} {
-		_, err := NewProvider(Config{Endpoint: endpoint, Project: "demo", Environment: "test"})
+		_, err := newTestProvider(Config{Endpoint: endpoint, Project: "demo", Environment: "test"})
 		if err == nil || !strings.Contains(err.Error(), "absolute HTTP URL") {
-			t.Fatalf("NewProvider(%q) error = %v", endpoint, err)
+			t.Fatalf("newTestProvider(%q) error = %v", endpoint, err)
 		}
 	}
 }
@@ -114,7 +114,7 @@ func TestProviderNeverFollowsHTTPRedirects(t *testing.T) {
 		writer.WriteHeader(http.StatusFound)
 	}))
 	defer redirect.Close()
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Endpoint: redirect.URL, Project: "demo", Environment: "test", APIKey: "secret",
 		HTTPClient: &http.Client{}, DisableSSE: true,
 	})

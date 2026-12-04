@@ -268,6 +268,10 @@ func validateCondition(condition Condition, jsonBudget *jsonValueBudget) error {
 		if condition.Value == nil {
 			return fmt.Errorf("operator %q requires value", condition.Operator)
 		}
+	case "semver_equals", "semver_not_equals", "semver_less_than", "semver_less_or_equal", "semver_greater_than", "semver_greater_or_equal":
+		if _, ok := parseVersion(condition.Value); !ok {
+			return fmt.Errorf("operator %q requires a valid version string", condition.Operator)
+		}
 	case "starts_with", "ends_with":
 		if _, ok := condition.Value.(string); !ok {
 			return fmt.Errorf("operator %q requires a string value", condition.Operator)

@@ -14,13 +14,13 @@ import (
 
 func TestProviderImplementsOpenFeatureAndUsesInitialSnapshot(t *testing.T) {
 	snapshot := testSnapshot()
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Project:         "checkout",
 		Environment:     "test",
 		InitialSnapshot: &snapshot,
 	})
 	if err != nil {
-		t.Fatalf("NewProvider() error = %v", err)
+		t.Fatalf("newTestProvider() error = %v", err)
 	}
 	mutated := snapshot.Flags["checkout.v2"]
 	mutated.Enabled = false
@@ -41,13 +41,13 @@ func TestProviderImplementsOpenFeatureAndUsesInitialSnapshot(t *testing.T) {
 
 func TestProviderThroughOpenFeatureClient(t *testing.T) {
 	snapshot := testSnapshot()
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Project:         "checkout",
 		Environment:     "test",
 		InitialSnapshot: &snapshot,
 	})
 	if err != nil {
-		t.Fatalf("NewProvider() error = %v", err)
+		t.Fatalf("newTestProvider() error = %v", err)
 	}
 	if err := openfeature.SetProviderAndWait(provider); err != nil {
 		t.Fatalf("SetProviderAndWait() error = %v", err)
@@ -71,7 +71,7 @@ func TestProviderThroughOpenFeatureClient(t *testing.T) {
 
 func TestProviderRejectsNonInteroperableContextValues(t *testing.T) {
 	snapshot := testSnapshot()
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Project:         "checkout",
 		Environment:     "test",
 		InitialSnapshot: &snapshot,
@@ -131,7 +131,7 @@ func TestProviderRefreshesSnapshotAndEmitsConfigurationChange(t *testing.T) {
 	}))
 	defer server.Close()
 
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Endpoint:        server.URL,
 		Project:         "checkout",
 		Environment:     "test",
@@ -140,7 +140,7 @@ func TestProviderRefreshesSnapshotAndEmitsConfigurationChange(t *testing.T) {
 		DisableSSE:      true,
 	})
 	if err != nil {
-		t.Fatalf("NewProvider() error = %v", err)
+		t.Fatalf("newTestProvider() error = %v", err)
 	}
 	if err := provider.Init(openfeature.EvaluationContext{}); err != nil {
 		t.Fatalf("Init() error = %v", err)
@@ -187,14 +187,14 @@ func TestRemoteProviderUsesOFREPEndpoint(t *testing.T) {
 	}))
 	defer server.Close()
 
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Endpoint:    server.URL,
 		Project:     "checkout",
 		Environment: "test",
 		Mode:        ModeRemoteOFREP,
 	})
 	if err != nil {
-		t.Fatalf("NewProvider() error = %v", err)
+		t.Fatalf("newTestProvider() error = %v", err)
 	}
 	if err := provider.Init(openfeature.EvaluationContext{}); err != nil {
 		t.Fatalf("Init() error = %v", err)

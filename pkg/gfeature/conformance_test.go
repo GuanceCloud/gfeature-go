@@ -48,7 +48,7 @@ func TestChecksumSnapshotCacheSerializationPreservesOriginalDocument(t *testing.
 	if err := os.WriteFile(filepath.Join(dir, oldName), cached, 0600); err != nil {
 		t.Fatal(err)
 	}
-	p, err := NewProvider(Config{Project: "integrity", Environment: "test", CacheDir: dir})
+	p, err := newTestProvider(Config{Project: "integrity", Environment: "test", CacheDir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,12 +73,12 @@ func TestChecksumInitialSnapshotClonePreservesOriginalDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Project: vector.Snapshot.Project, Environment: vector.Snapshot.Environment,
 		InitialSnapshot: &vector.Snapshot,
 	})
 	if err != nil {
-		t.Fatalf("NewProvider() rejected checksum initial snapshot: %v", err)
+		t.Fatalf("newTestProvider() rejected checksum initial snapshot: %v", err)
 	}
 	if err := provider.currentSnapshot().VerifyIntegrity(nil, false); err != nil {
 		t.Fatalf("cloned initial snapshot failed verification: %v", err)

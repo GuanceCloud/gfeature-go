@@ -78,7 +78,7 @@ func TestSnapshotChecksumUsesCanonicalJSON(t *testing.T) {
 
 func TestProviderRejectsSigningKeyUpdates(t *testing.T) {
 	snapshot := testSnapshot()
-	provider, err := NewProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, InitialSnapshot: &snapshot})
+	provider, err := newTestProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, InitialSnapshot: &snapshot})
 	if err != nil {
 		t.Fatal(err)
 	}

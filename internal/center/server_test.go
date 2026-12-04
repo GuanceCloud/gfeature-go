@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -188,7 +190,28 @@ func TestDataWayLocalAndRemoteEvaluationParity(t *testing.T) {
 
 	provider := func(mode gfeature.Mode) *gfeature.Provider {
 		t.Helper()
-		p, err := gfeature.NewProvider(gfeature.Config{Endpoint: server.URL, Project: "checkout", Environment: "test", ClientToken: "client-example", Mode: mode, DisableSSE: true})
+		reader := sdkmetric.NewManualReader()
+		meters := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+		telemetry := gfeature.TelemetryConfig{MeterProvider: meters, ExportedPipelines: func() []string {
+			var batch metricdata.ResourceMetrics
+			if err := reader.Collect(context.Background(), &batch); err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			for _, scope := range batch.ScopeMetrics {
+				for _, m := range scope.Metrics {
+					if m.Name == "gfeature.evaluations" {
+						for _, p := range m.Data.(metricdata.Sum[int64]).DataPoints {
+							if v, ok := p.Attributes.Value("gfeature.pipeline.id"); ok {
+								ids = append(ids, v.AsString())
+							}
+						}
+					}
+				}
+			}
+			return ids
+		}}
+		p, err := gfeature.NewProvider(gfeature.Config{Telemetry: telemetry, Endpoint: server.URL, Project: "checkout", Environment: "test", ClientToken: "client-example", Mode: mode, DisableSSE: true})
 		if err != nil {
 			t.Fatal(err)
 		}

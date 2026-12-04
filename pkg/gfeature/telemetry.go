@@ -3,9 +3,14 @@ package gfeature
 import (
 	"fmt"
 	"log/slog"
+	"net/url"
+	"os"
+	"strings"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	otellog "go.opentelemetry.io/otel/log"
+	"go.opentelemetry.io/otel/log/global"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -18,11 +23,15 @@ type TelemetryConfig struct {
 	Disabled       bool
 	TracerProvider trace.TracerProvider
 	MeterProvider  metric.MeterProvider
+	// Deprecated: export acknowledgements are no longer required.
+	ExportedPipelines func() []string
 }
 
 type telemetryRuntime struct {
-	tracer trace.Tracer
-	direct *dataKitMeter
+	tracer            trace.Tracer
+	direct            *dataKitMeter
+	metricsConfigured bool
+	logs              otellog.Logger
 
 	evaluations       metric.Int64Counter
 	evaluationLatency metric.Float64Histogram
@@ -62,8 +71,10 @@ func newTelemetry(config TelemetryConfig, project, environment string, mode Mode
 		meter = meterProvider.Meter(instrumentationName)
 	}
 	runtime := &telemetryRuntime{
-		direct: direct,
-		tracer: tracerProvider.Tracer(instrumentationName),
+		direct:            direct,
+		metricsConfigured: direct != nil || config.MeterProvider != nil || datawayMetricsConfigured(),
+		logs:              global.GetLoggerProvider().Logger(instrumentationName),
+		tracer:            tracerProvider.Tracer(instrumentationName),
 		baseAttributes: []attribute.KeyValue{
 			attribute.String("gfeature.project", project),
 			attribute.String("gfeature.environment", environment),
@@ -102,6 +113,58 @@ func newTelemetry(config TelemetryConfig, project, environment string, mode Mode
 		return nil, fmt.Errorf("create tracking counter: %w", err)
 	}
 	return runtime, nil
+}
+
+const metricsUnavailable = "configure OpenTelemetry Metrics by passing Config.Telemetry.MeterProvider, configure the DataWay OTLP endpoint and headers, or select the DataKit metrics writer"
+
+func datawayMetricsConfigured() bool {
+	if strings.EqualFold(os.Getenv("OTEL_SDK_DISABLED"), "true") {
+		return false
+	}
+	protocol := os.Getenv("OTEL_EXPORTER_OTLP_METRICS_PROTOCOL")
+	if protocol == "" {
+		protocol = os.Getenv("OTEL_EXPORTER_OTLP_PROTOCOL")
+	}
+	if protocol != "" && protocol != "http/protobuf" {
+		return false
+	}
+	if value := os.Getenv("OTEL_METRICS_EXPORTER"); value != "" {
+		hasOTLP := false
+		for exporter := range strings.SplitSeq(value, ",") {
+			switch strings.TrimSpace(exporter) {
+			case "none":
+				return false
+			case "otlp":
+				hasOTLP = true
+			}
+		}
+		if !hasOTLP {
+			return false
+		}
+	}
+	endpoint := os.Getenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT")
+	if endpoint == "" {
+		endpoint = strings.TrimRight(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"), "/") + "/v1/metrics"
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.Path != "/otel/v1/metrics" {
+		return false
+	}
+	headers := os.Getenv("OTEL_EXPORTER_OTLP_METRICS_HEADERS")
+	if headers == "" {
+		headers = os.Getenv("OTEL_EXPORTER_OTLP_HEADERS")
+	}
+	var token, headless bool
+	for _, pair := range strings.Split(headers, ",") {
+		k, v, _ := strings.Cut(strings.TrimSpace(pair), "=")
+		switch strings.ToLower(k) {
+		case "x-token":
+			token = strings.TrimSpace(v) != ""
+		case "to-headless":
+			headless = v == "true"
+		}
+	}
+	return token && headless
 }
 
 func (t *telemetryRuntime) attributes(extra ...attribute.KeyValue) []attribute.KeyValue {

@@ -78,7 +78,7 @@ func TestSnapshotRevisionGuardBlocksReplayAndStoreFailure(t *testing.T) {
 	replayed := testSnapshot()
 	replayed.Revision = 7
 	replayed.ETag = "snapshot-7"
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Project: replayed.Project, Environment: replayed.Environment,
 		InitialSnapshot: &replayed, SnapshotRevisionGuard: guard,
 	})
@@ -96,7 +96,7 @@ func TestSnapshotRevisionGuardBlocksReplayAndStoreFailure(t *testing.T) {
 	changed := conflict.Flags["disabled"]
 	changed.Variants = map[string]any{"on": "on", "off": "different"}
 	conflict.Flags["disabled"] = changed
-	provider, err = NewProvider(Config{
+	provider, err = newTestProvider(Config{
 		Project: conflict.Project, Environment: conflict.Environment,
 		InitialSnapshot: &conflict, SnapshotRevisionGuard: guard,
 	})
@@ -108,7 +108,7 @@ func TestSnapshotRevisionGuardBlocksReplayAndStoreFailure(t *testing.T) {
 	}
 
 	guard.failure = errors.New("checkpoint store unavailable")
-	provider, err = NewProvider(Config{
+	provider, err = newTestProvider(Config{
 		Project: current.Project, Environment: current.Environment,
 		InitialSnapshot: &current, SnapshotRevisionGuard: guard,
 	})
@@ -123,7 +123,7 @@ func TestSnapshotRevisionGuardBlocksReplayAndStoreFailure(t *testing.T) {
 func TestSnapshotRevisionGuardAdvancesBeforeCacheInstall(t *testing.T) {
 	directory := t.TempDir()
 	snapshot := testSnapshot()
-	writer, err := NewProvider(Config{
+	writer, err := newTestProvider(Config{
 		Project: snapshot.Project, Environment: snapshot.Environment, CacheDir: directory,
 	})
 	if err != nil {
@@ -131,7 +131,7 @@ func TestSnapshotRevisionGuardAdvancesBeforeCacheInstall(t *testing.T) {
 	}
 	writer.saveCache(withSnapshotChecksum(t, snapshot))
 	guard := &memoryRevisionGuard{}
-	reader, err := NewProvider(Config{
+	reader, err := newTestProvider(Config{
 		Project: snapshot.Project, Environment: snapshot.Environment, CacheDir: directory,
 		SnapshotRevisionGuard: guard,
 	})
@@ -147,11 +147,11 @@ func TestSnapshotRevisionGuardAdvancesBeforeCacheInstall(t *testing.T) {
 }
 
 func TestSnapshotRevisionGuardRejectsRemoteMode(t *testing.T) {
-	_, err := NewProvider(Config{
+	_, err := newTestProvider(Config{
 		Project: "demo", Environment: "test", Endpoint: "https://flags.example.test",
 		Mode: ModeRemoteOFREP, SnapshotRevisionGuard: &memoryRevisionGuard{},
 	})
 	if err == nil || !strings.Contains(err.Error(), "only supported in local snapshot mode") {
-		t.Fatalf("NewProvider() error = %v", err)
+		t.Fatalf("newTestProvider() error = %v", err)
 	}
 }

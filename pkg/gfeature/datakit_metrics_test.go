@@ -83,7 +83,7 @@ func TestDataKitDeltaAndProviderIsolation(t *testing.T) {
 		total := 0.0
 		seen := map[string]float64{}
 		for _, pt := range batch {
-			if pt.Measurement != "gfeature" || pt.Tags["__temporality"] != "delta" {
+			if pt.Measurement != "otel_service" || pt.Tags["__temporality"] != "delta" {
 				t.Fatal(pt)
 			}
 			total += pt.Fields["gfeature.evaluations"]

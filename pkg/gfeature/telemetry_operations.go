@@ -6,6 +6,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	otellog "go.opentelemetry.io/otel/log"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -38,6 +39,12 @@ func (t *telemetryRuntime) startEvaluation(ctx context.Context, flagKey string) 
 		t.evaluations.Add(ctx, 1, metric.WithAttributes(attributes...))
 		t.evaluationLatency.Record(ctx, elapsedMilliseconds(started), metric.WithAttributes(attributes...))
 		span.SetAttributes(attributes[len(base):]...)
+		var record otellog.Record
+		record.SetTimestamp(time.Now())
+		record.SetSeverity(otellog.SeverityInfo)
+		record.SetBody(attribute.StringValue("gfeature.evaluate"))
+		record.AddAttributes(attributes...)
+		t.logs.Emit(ctx, record)
 		span.End()
 	}
 }

@@ -34,7 +34,7 @@ func TestSSEHandshakeHonorsRequestTimeout(t *testing.T) {
 	}))
 	defer server.Close()
 	snapshot := testSnapshot()
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Endpoint: server.URL, Project: snapshot.Project, Environment: snapshot.Environment,
 		InitialSnapshot: &snapshot, Timeout: 20 * time.Millisecond, DisableSSE: true,
 	})
@@ -67,7 +67,7 @@ func TestSSEEventLimitCountsEmptyDataLines(t *testing.T) {
 			Request:    request,
 		}, nil
 	})}
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Endpoint:         "https://flags.example.test",
 		Project:          snapshot.Project,
 		Environment:      snapshot.Environment,
@@ -89,7 +89,7 @@ func TestProviderRejectsNotModifiedWithoutSnapshot(t *testing.T) {
 		writer.WriteHeader(http.StatusNotModified)
 	}))
 	defer server.Close()
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Endpoint:    server.URL,
 		Project:     "checkout",
 		Environment: "test",
@@ -121,7 +121,7 @@ func TestCacheOnlyProviderEnforcesGeneratedAgeBeforeFileAge(t *testing.T) {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Project:     snapshot.Project,
 		Environment: snapshot.Environment,
 		CacheDir:    directory,
@@ -147,7 +147,7 @@ func TestCacheOnlyProviderEnforcesGeneratedAgeBeforeFileAge(t *testing.T) {
 func TestVerifiedSnapshotRepairsRejectedCache(t *testing.T) {
 	directory := t.TempDir()
 	snapshot := testSnapshot()
-	provider, err := NewProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, CacheDir: directory})
+	provider, err := newTestProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, CacheDir: directory})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestVerifiedSnapshotRepairsRejectedCache(t *testing.T) {
 func TestCacheRepairFailsClosedOnOperationalReadError(t *testing.T) {
 	directory := t.TempDir()
 	snapshot := testSnapshot()
-	provider, err := NewProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, CacheDir: directory})
+	provider, err := newTestProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, CacheDir: directory})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestChecksumSnapshotReplacesLegacySignedCache(t *testing.T) {
 	if err := os.WriteFile(legacyPath, payload, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Project: snapshot.Project, Environment: snapshot.Environment, CacheDir: directory,
 	})
 	if err != nil {
@@ -248,7 +248,7 @@ func TestSharedCacheNeverLetsOlderRevisionReplaceNewer(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(directory, cacheName(newer.Project, newer.Environment)), legacy, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	provider, err := NewProvider(Config{Project: newer.Project, Environment: newer.Environment, CacheDir: directory})
+	provider, err := newTestProvider(Config{Project: newer.Project, Environment: newer.Environment, CacheDir: directory})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestCollidingLegacyScopesRetainIndependentCaches(t *testing.T) {
 	for index, scope := range [][2]string{{"sales-eu", "prod"}, {"sales", "eu-prod"}} {
 		candidate := testSnapshot()
 		candidate.Project, candidate.Environment, candidate.Revision = scope[0], scope[1], int64(index+1)
-		p, err := NewProvider(Config{Project: scope[0], Environment: scope[1], CacheDir: directory})
+		p, err := newTestProvider(Config{Project: scope[0], Environment: scope[1], CacheDir: directory})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -377,7 +377,7 @@ func TestConcurrentFirstAnchorKeepsOldestObservedCacheAge(t *testing.T) {
 	if err := os.Chtimes(legacyPath, oldTime, oldTime); err != nil {
 		t.Fatal(err)
 	}
-	provider, err := NewProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, CacheDir: directory})
+	provider, err := newTestProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, CacheDir: directory})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,7 +410,7 @@ func TestConcurrentFirstAnchorKeepsOldestObservedCacheAge(t *testing.T) {
 func TestCacheSelectionIsRecheckedAfterCleanup(t *testing.T) {
 	directory := t.TempDir()
 	revision7 := withSnapshotChecksum(t, testSnapshot())
-	provider, err := NewProvider(Config{Project: revision7.Project, Environment: revision7.Environment, CacheDir: directory})
+	provider, err := newTestProvider(Config{Project: revision7.Project, Environment: revision7.Environment, CacheDir: directory})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -459,7 +459,7 @@ func TestVersionedCacheRejectsRevisionFilenameMismatch(t *testing.T) {
 	snapshot.Revision = 3
 	snapshot.ETag = "snapshot-3"
 	snapshot = withSnapshotChecksum(t, snapshot)
-	provider, err := NewProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, CacheDir: directory})
+	provider, err := newTestProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, CacheDir: directory})
 	if err != nil {
 		t.Fatal(err)
 	}

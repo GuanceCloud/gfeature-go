@@ -40,7 +40,7 @@ func TestBackendChecksumSnapshotDelivery(t *testing.T) {
 	}
 	initProvider := func(t *testing.T, config Config) (*Provider, error) {
 		t.Helper()
-		p, err := NewProvider(config)
+		p, err := newTestProvider(config)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -116,7 +116,7 @@ func TestBackendChecksumSnapshotDelivery(t *testing.T) {
 
 	config.RequireSignedSnapshots = true
 	status, response = http.StatusOK, payload
-	if _, err := NewProvider(config); err == nil || !strings.Contains(err.Error(), "signing is disabled") {
+	if _, err := newTestProvider(config); err == nil || !strings.Contains(err.Error(), "signing is disabled") {
 		t.Fatalf("strict signature policy accepted checksum-only snapshot: %v", err)
 	}
 }

@@ -28,8 +28,9 @@ func TestProviderEmitsOpenTelemetrySignals(t *testing.T) {
 		Environment:     "test",
 		InitialSnapshot: &snapshot,
 		Telemetry: TelemetryConfig{
-			TracerProvider: tracerProvider,
-			MeterProvider:  meterProvider,
+			TracerProvider:    tracerProvider,
+			MeterProvider:     meterProvider,
+			ExportedPipelines: collectedPipelines(reader),
 		},
 	})
 	if err != nil {
@@ -144,7 +145,7 @@ func TestMultiProviderTracksEachClientCallOnce(t *testing.T) {
 			var calls []payment
 			snapshot := testSnapshot()
 			config := Config{Project: "checkout", Environment: "test", InitialSnapshot: &snapshot,
-				Telemetry: TelemetryConfig{Disabled: tc.disabled, MeterProvider: meter},
+				Telemetry: TelemetryConfig{Disabled: tc.disabled, MeterProvider: meter, ExportedPipelines: collectedPipelines(reader)},
 				TrackingHandler: func(_ context.Context, event TrackingEvent) error {
 					calls = append(calls, payment{event.TargetingKey, event.Attributes["variant"], event.Value})
 					return nil
@@ -161,6 +162,12 @@ func TestMultiProviderTracksEachClientCallOnce(t *testing.T) {
 			root, err := NewMultiProvider(primary, backup)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tc.disabled {
+				if err := primary.Init(openfeature.NewTargetlessEvaluationContext(nil)); err == nil {
+					t.Fatal("disabled pipeline initialized")
+				}
+				return
 			}
 			if err = openfeature.SetProviderAndWait(root); err != nil {
 				t.Fatal(err)
@@ -207,4 +214,21 @@ func TestMultiProviderTracksEachClientCallOnce(t *testing.T) {
 			}
 		})
 	}
+}
+
+func collectedPipelines(reader *sdkmetric.ManualReader) func() []string {
+	return func() []string {
+		var batch metricdata.ResourceMetrics
+		if reader.Collect(context.Background(), &batch) != nil {
+			return nil
+		}
+		return probeIDs(&batch)
+	}
+}
+
+func newTestProvider(config Config) (*Provider, error) {
+	reader := sdkmetric.NewManualReader()
+	config.Telemetry.MeterProvider = sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	config.Telemetry.ExportedPipelines = collectedPipelines(reader)
+	return NewProvider(config)
 }

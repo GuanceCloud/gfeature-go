@@ -255,6 +255,8 @@ func conditionMatch(condition Condition, context map[string]any) bool {
 		return compareNumbers(value, condition.Value, func(left, right float64) bool { return left < right })
 	case "less_or_equal":
 		return compareNumbers(value, condition.Value, func(left, right float64) bool { return left <= right })
+	case "semver_equals", "semver_not_equals", "semver_less_than", "semver_less_or_equal", "semver_greater_than", "semver_greater_or_equal":
+		return matchesVersion(condition.Operator, value, condition.Value)
 	default:
 		return false
 	}

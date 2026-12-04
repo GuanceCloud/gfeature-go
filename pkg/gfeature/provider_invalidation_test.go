@@ -39,11 +39,11 @@ func TestEvaluationRejectsSharedRevocationBeforeNextRefresh(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusForbidden, Body: payload}, nil
 		})},
 	}
-	reader, err := NewProvider(config)
+	reader, err := newTestProvider(config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	writer, err := NewProvider(config)
+	writer, err := newTestProvider(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestLateSSEAuthorizationFailureCannotDiscardConfirmedSnapshot(t *testing.T)
 			return &http.Response{StatusCode: http.StatusNotModified, Body: http.NoBody}, nil
 		})},
 	}
-	provider, err := NewProvider(config)
+	provider, err := newTestProvider(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,13 +119,13 @@ func TestSharedRevocationWhileRevisionGuardIsRunning(t *testing.T) {
 					}
 				}),
 			}
-			reader, err := NewProvider(config)
+			reader, err := newTestProvider(config)
 			if err != nil {
 				t.Fatal(err)
 			}
 			config.SnapshotRevisionGuard = nil
 			config.HTTPClient = client(http.StatusForbidden, `{"errorCode":"FORBIDDEN"}`)
-			writer, err := NewProvider(config)
+			writer, err := newTestProvider(config)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -217,7 +217,7 @@ func TestSnapshotRevocationInvalidatesMemoryDiskAndRestart(t *testing.T) {
 				} else {
 					config.APIKey = "workspace-server-token"
 				}
-				provider, err := NewProvider(config)
+				provider, err := newTestProvider(config)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -236,7 +236,7 @@ func TestSnapshotRevocationInvalidatesMemoryDiskAndRestart(t *testing.T) {
 				}
 
 				config.InitialSnapshot = nil
-				restarted, err := NewProvider(config)
+				restarted, err := newTestProvider(config)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -273,7 +273,7 @@ func TestSSEAuthorizationRevocationInvalidatesSnapshot(t *testing.T) {
 		Endpoint: server.URL, Project: snapshot.Project, Environment: snapshot.Environment,
 		APIKey: "workspace-server-token", CacheDir: t.TempDir(), DisableSSE: true,
 	}
-	provider, err := NewProvider(config)
+	provider, err := newTestProvider(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func TestEmptyViewRevisionInvalidatesOldCacheAcrossRestart(t *testing.T) {
 
 	cacheDir := t.TempDir()
 	config := Config{Endpoint: server.URL, Project: old.Project, Environment: old.Environment, CacheDir: cacheDir, DisableSSE: true}
-	provider, err := NewProvider(config)
+	provider, err := newTestProvider(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ func TestEmptyViewRevisionInvalidatesOldCacheAcrossRestart(t *testing.T) {
 	if err := os.WriteFile(legacyPath, payload, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	restarted, err := NewProvider(config)
+	restarted, err := newTestProvider(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +408,7 @@ func TestInFlightSnapshotResponseCannotUndoSharedRevocation(t *testing.T) {
 				if initial != nil {
 					config.InitialSnapshot = initial
 				}
-				provider, err := NewProvider(config)
+				provider, err := newTestProvider(config)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -467,7 +467,7 @@ func TestOnlyTransientTransportFailuresAllowStaleFallback(t *testing.T) {
 		Endpoint: server.URL, Project: initial.Project, Environment: initial.Environment,
 		InitialSnapshot: &initial, DisableSSE: true, MaxStale: time.Hour, CacheDir: t.TempDir(),
 	}
-	provider, err := NewProvider(config)
+	provider, err := newTestProvider(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +503,7 @@ func TestOnlyTransientTransportFailuresAllowStaleFallback(t *testing.T) {
 		t.Fatalf("ordinary 404 state: snapshot=%#v empty=%v revoked=%v", provider.currentSnapshot(), provider.empty, provider.revoked)
 	}
 	config.InitialSnapshot = nil
-	restarted, err := NewProvider(config)
+	restarted, err := newTestProvider(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -550,7 +550,7 @@ func TestSnapshotResponseETagMustMatchDocumentOrCondition(t *testing.T) {
 				writer.WriteHeader(http.StatusNotModified)
 			}))
 			defer server.Close()
-			provider, err := NewProvider(Config{
+			provider, err := newTestProvider(Config{
 				Endpoint: server.URL, Project: initial.Project, Environment: initial.Environment,
 				InitialSnapshot: &initial, DisableSSE: true,
 			})

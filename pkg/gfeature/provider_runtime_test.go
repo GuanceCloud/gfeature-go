@@ -26,7 +26,7 @@ func TestRemoteProviderFailsStartupWhenCenterIsUnhealthy(t *testing.T) {
 		http.Error(writer, "unavailable", http.StatusServiceUnavailable)
 	}))
 	defer server.Close()
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Endpoint:    server.URL,
 		Project:     "checkout",
 		Environment: "test",
@@ -73,7 +73,7 @@ func TestMultiProviderStartsWithOneHealthyChildAndStopsPolling(t *testing.T) {
 					config.RefreshInterval = interval
 					config.DisableSSE, config.DisableJitter = true, true
 				}
-				child, err := NewProvider(config)
+				child, err := newTestProvider(config)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -148,7 +148,7 @@ func paymentProvider(t *testing.T, variant string, payments *[]string) *Provider
 	flag := snapshot.Flags["checkout.v2"]
 	flag.Enabled, flag.OffVariant = false, variant
 	snapshot.Flags[flag.Key] = flag
-	p, err := NewProvider(Config{Project: "checkout", Environment: "test", InitialSnapshot: &snapshot,
+	p, err := newTestProvider(Config{Project: "checkout", Environment: "test", InitialSnapshot: &snapshot,
 		TrackingHandler: func(context.Context, TrackingEvent) error {
 			*payments = append(*payments, variant)
 			return nil
@@ -297,7 +297,7 @@ func TestProviderEnforcesSignedSnapshotPolicy(t *testing.T) {
 		RequireSignedSnapshots: true,
 	}
 	for _, c := range []Config{config, {Project: snapshot.Project, Environment: snapshot.Environment, InitialSnapshot: &snapshot}} {
-		if _, err := NewProvider(c); err == nil {
+		if _, err := newTestProvider(c); err == nil {
 			t.Fatal("provider accepted a signed snapshot")
 		}
 	}
@@ -316,7 +316,7 @@ func TestProviderRejectsChangedContentAtSameRevision(t *testing.T) {
 		_ = json.NewEncoder(writer).Encode(changed)
 	}))
 	defer server.Close()
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Endpoint:        server.URL,
 		Project:         "checkout",
 		Environment:     "test",
@@ -389,7 +389,7 @@ func TestProviderRefreshesImmediatelyFromSSE(t *testing.T) {
 	}))
 	defer server.Close()
 
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Endpoint:        server.URL,
 		Project:         "checkout",
 		Environment:     "test",
@@ -452,7 +452,7 @@ func TestRefreshLoopRetriesInitialFailureWithBackoff(t *testing.T) {
 		_ = json.NewEncoder(writer).Encode(updated)
 	}))
 	defer server.Close()
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Endpoint:        server.URL,
 		Project:         "checkout",
 		Environment:     "test",

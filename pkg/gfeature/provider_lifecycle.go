@@ -184,6 +184,9 @@ func providerInitClosedError() error {
 }
 
 func (p *Provider) initialize(ctx context.Context) error {
+	if p.telemetry == nil || !p.telemetry.metricsConfigured {
+		return fmt.Errorf("%s", metricsUnavailable)
+	}
 	if p.config.Mode == ModeRemoteOFREP {
 		if !p.config.DisableRemoteHealthCheck {
 			if err := p.healthCheck(ctx); err != nil {

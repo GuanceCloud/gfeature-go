@@ -32,7 +32,7 @@ func TestProviderEventBufferRetainsLatestLifecycleEvent(t *testing.T) {
 
 func TestDirectAndCompositeReceiveEverySharedChildEvent(t *testing.T) {
 	snapshot := testSnapshot()
-	child, err := NewProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, InitialSnapshot: &snapshot})
+	child, err := newTestProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, InitialSnapshot: &snapshot})
 	if err != nil {
 		t.Fatal(err)
 	}

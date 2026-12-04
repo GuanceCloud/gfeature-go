@@ -3,277 +3,51 @@
 Go 1.26+ OpenFeature Provider for GFeature. To add the published provider, run this command from your application's Go module.
 
 ```sh
-go get github.com/GuanceCloud/gfeature-go/pkg/gfeature
+go get github.com/GuanceCloud/gfeature-go/pkg/gfeature@v0.5.0
 ```
 
-To read a flag against the mock, follow the [local and remote examples](#local-and-remote-evaluation).
-For Guance Metrics use the DataKit writer below. For traces or application-managed metrics use OpenTelemetry.
+To read your published flag, follow the [local and remote examples](#local-and-remote-evaluation).
 
-## Send metrics to the gfeature measurement
+## Connect to DataWay
 
-For local snapshot or remote OFREP evaluation, select the DataKit exporter and
-set the URL of your DataKit HTTP metric writer before starting the application.
+Replace each placeholder, including the angle brackets, with your own value. In the application shell, set the DataWay base URL, the workspace Client Token and the key of the environment where the flag is published.
 
 ```sh
-export GFEATURE_METRICS_EXPORTER=datakit
-export GFEATURE_DATAKIT_METRICS_ENDPOINT='<YOUR_DATAKIT_BASE_URL>/v1/write/metric'
-# export OTEL_SERVICE_NAME=checkout-api  # Optional service label for filtering metrics.
+export GFEATURE_ENDPOINT='<DATAWAY_URL>'
+export GFEATURE_CLIENT_TOKEN='<CLIENT_TOKEN>'
+export GFEATURE_ENVIRONMENT='<ENVIRONMENT_KEY>'
 ```
 
-`OTEL_SERVICE_NAME` is optional. When it is unset or empty, metrics still go to
-`gfeature` and the writer omits the `service` tag. Set it to your application's
-service name to filter by service.
-
-Set the [flag connection variables](#local-and-remote-evaluation) for your flag service or the local mock. The example reads the Boolean flag `demo.enabled` and flushes metrics on shutdown.
-
-From the SDK checkout containing `go.mod`, run the [Go example](cmd/read-flag/main.go).
+For your first read, copy the key of a published **Boolean** flag from Feature Flags and use the stable identifier of the user or subject you want to evaluate.
 
 ```sh
-GFEATURE_MODE=local_snapshot go run ./cmd/read-flag
-GFEATURE_MODE=remote_ofrep go run ./cmd/read-flag
+export FLAG_KEY='<FLAG_KEY>'
+export TARGETING_KEY='<YOUR_TARGETING_KEY>'
 ```
 
-Group the evaluation count by `gfeature_mode` to see `local_snapshot` and `remote_ofrep` separately.
+The read program uses these last two values for the call. In your application, pass the current subject's ID at evaluation time. If a targeting rule uses other attributes, add the corresponding values from your application to the evaluation context.
 
-In Guance Metrics, select **gfeature** and sum **gfeature.evaluations** over the
-time window. Filter on `gfeature_outcome=success`, then group by
-`feature_flag_result_variant`. Each point contains the increment for that
-interval. Duration fields use milliseconds and include cumulative buckets.
+For rules targeting an application version, pass the version as a string under the attribute key configured in Studio. [Application version targeting](docs/sdk-setup.md#target-users-by-application-version)
 
-The SDK flushes about ten seconds after the first sample in a window and at
-provider shutdown. Close the provider before exiting a short-lived process.
+Choose the setup that matches your service:
 
-Tracing uses the application's OpenTelemetry tracer. To return metric export to the
-application's meter, set `GFEATURE_METRICS_EXPORTER=otel`.
+- **New OTel exporter or Beacon agent.** Copy the [DataWay exporter settings](docs/sdk-setup.md#send-telemetry-to-guance) before startup. The commands reuse the URL and token above.
+- **Existing metrics pipeline.** Keep a working DataWay OTLP configuration. If your application configures its own exporter or uses a Collector, pass its configured meter provider via `gfeature.TelemetryConfig.MeterProvider`.
+- **Local DataKit.** Follow the [direct metrics setup](docs/sdk-setup.md#datakit-direct-writes).
 
 ## OpenTelemetry
 
-**For the default OTel metrics path and for tracing, configure OpenTelemetry.** Install
-the OpenTelemetry Go SDK with the OTLP/HTTP Trace and Metric exporters.
-Initialize both providers before registering GFeature, then verify both
-signals in Guance. In this Go setup the application initializes OpenTelemetry.
+Download the example with `git clone --branch v0.5.0 --depth 1 https://github.com/GuanceCloud/gfeature-go.git` and run `cd gfeature-go`. Run it after completing the [DataWay setup](#connect-to-dataway). It starts the OTel exporters and evaluates the Boolean flag selected by `FLAG_KEY` for `TARGETING_KEY`.
 
-For the Guance checks below, GFeature sends metric deltas directly to DataKit.
-The application's OpenTelemetry tracer exports `gfeature.evaluate` spans.
-
-### 1. Install the OpenTelemetry SDK and exporters
-
-Keep the [flag mock](docs/sdk-setup.md#start-the-local-mock) running and the
-`GFEATURE_*` variables exported. This example adds the Trace and Metric
-exporters at startup, registers the providers globally, evaluates one flag,
-and flushes telemetry on exit. It uses the SDK from this checkout. The
-`go mod tidy` step below resolves the exporters imported by the example.
-
-From the repository root, create a temporary module for the example:
-
-```bash
-gfeature_repo="$(pwd)"
-gfeature_example="$(mktemp -d)"
-cd "$gfeature_example"
-go mod init example.com/gfeature-telemetry
-go mod edit -replace="github.com/GuanceCloud/gfeature-go=$gfeature_repo"
+```sh
+go run ./cmd/read-flag
 ```
-
-### 2. Enable OpenTelemetry on your workspace DataKit
-
-These steps use the default installation path on Linux and OTLP over HTTP
-with Protobuf. If you need to install DataKit, open **Integrations → DataKit**
-in the target Guance workspace, select your platform, and run the generated
-installation command on the DataKit host. The command includes the settings
-for that workspace. See [DataKit installation](https://docs.guance.com/datakit/datakit-install/).
-For Kubernetes, use the collector configuration in the
-[DataKit OpenTelemetry input guide](https://docs.guance.com/integrations/opentelemetry/).
-
-1. On the DataKit host, enable the OpenTelemetry input. If an
-   `opentelemetry.conf` already exists anywhere under `conf.d`, edit that file.
-   Otherwise copy the sample:
-
-   ```bash
-   sudo cp /usr/local/datakit/conf.d/samples/opentelemetry.conf.sample \
-     /usr/local/datakit/conf.d/opentelemetry.conf
-   ```
-
-2. Check that the existing input has these HTTP routes. Update the existing
-   HTTP block in place.
-
-   ```toml
-   [[inputs.opentelemetry]]
-     [inputs.opentelemetry.http]
-       http_status_ok = 200
-       trace_api = "/otel/v1/traces"
-       metric_api = "/otel/v1/metrics"
-   ```
-
-3. Restart DataKit, then run the connectivity check **from the application
-   host or container**:
-
-   ```bash
-   sudo datakit service restart   # on the DataKit host
-   curl -fsS http://127.0.0.1:9529/v1/ping
-   ```
-
-   The loopback address assumes DataKit and the application share a network
-   namespace. Otherwise use the private address reachable from the application
-   for both this check and `OTEL_EXPORTER_OTLP_ENDPOINT`, and configure
-   [DataKit's HTTP listener](https://docs.guance.com/datakit/datakit-conf/)
-   accordingly. A successful ping confirms HTTP connectivity. The checks
-   in [Verify in Guance](#verify-in-guance) confirm ingestion.
-
-The local flag mock listens on port `8080`, and DataKit receives telemetry on
-port `9529` by default. Keep the two settings separate:
-
-| Setting | Local value | Purpose |
-| --- | --- | --- |
-| `GFEATURE_ENDPOINT` | Your local mock origin | Read flag configuration from the mock. Use your configuration service or DataWay URL in production. |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://127.0.0.1:9529/otel` | Send telemetry to DataKit. The HTTP exporters append `/v1/traces` and `/v1/metrics`. Per-signal endpoint overrides take the full path. |
-
-DataKit uses its workspace configuration to forward the data. The
-`GFEATURE_CLIENT_TOKEN` from the flag quickstart authenticates flag requests.
-
-### 3. Initialize OpenTelemetry and register GFeature
-
-Save this as `main.go` in the temporary module. The entry point creates the
-OTLP Trace exporter and the Metric exporter with a periodic reader, then
-registers both OpenTelemetry providers before creating GFeature.
-
-```go
-package main
-
-import (
-	"context"
-	"errors"
-	"fmt"
-	"log"
-	"time"
-
-	"github.com/GuanceCloud/gfeature-go/pkg/gfeature"
-	"github.com/open-feature/go-sdk/openfeature"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
-	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
-	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
-	"go.opentelemetry.io/otel/sdk/resource"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-)
-
-func run(ctx context.Context) (err error) {
-	traceExporter, err := otlptracehttp.New(ctx)
-	if err != nil {
-		return fmt.Errorf("create OTLP trace exporter: %w", err)
-	}
-	res := resource.Default()
-	tracerProvider := sdktrace.NewTracerProvider(
-		sdktrace.WithResource(res),
-		sdktrace.WithBatcher(traceExporter),
-	)
-	defer func() {
-		flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		err = errors.Join(err, tracerProvider.Shutdown(flushCtx))
-	}()
-
-	metricExporter, err := otlpmetrichttp.New(ctx)
-	if err != nil {
-		return fmt.Errorf("create OTLP metric exporter: %w", err)
-	}
-	meterProvider := sdkmetric.NewMeterProvider(
-		sdkmetric.WithResource(res),
-		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metricExporter)),
-	)
-	defer func() {
-		flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		err = errors.Join(err, meterProvider.Shutdown(flushCtx))
-	}()
-
-	// Register both OpenTelemetry providers before constructing GFeature.
-	otel.SetTracerProvider(tracerProvider)
-	otel.SetMeterProvider(meterProvider)
-
-	cfg, err := gfeature.LoadConfigFromEnv()
-	if err != nil {
-		return err
-	}
-	provider, err := gfeature.NewProvider(cfg)
-	if err != nil {
-		return err
-	}
-	if err := openfeature.SetProviderAndWait(provider); err != nil {
-		return err
-	}
-	defer openfeature.Shutdown()
-
-	details, err := openfeature.NewDefaultClient().BooleanValueDetails(
-		ctx, "demo.enabled", false,
-		openfeature.NewEvaluationContext("user-42", map[string]any{"plan": "pro"}),
-	)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("%t / %s / %s\n", details.Value, details.Variant, details.Reason)
-	return nil
-}
-
-func main() {
-	if err := run(context.Background()); err != nil {
-		log.Fatal(err)
-	}
-}
-```
-
-### 4. Run the program and send telemetry to DataKit
-
-For the mock, export the `GFEATURE_*` variables from the
-[repository quickstart](docs/sdk-setup.md#start-the-local-mock). For an existing
-Guance flag environment use that environment's
-[DataWay settings](docs/sdk-setup.md#connect-through-guance-dataway).
-Run the program from the temporary module:
-
-```bash
-export OTEL_SERVICE_NAME=gfeature-go-demo  # Optional. The APM example below filters by this name.
-export GFEATURE_METRICS_EXPORTER=datakit
-export GFEATURE_DATAKIT_METRICS_ENDPOINT=http://127.0.0.1:9529/v1/write/metric
-export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:9529/otel
-go mod tidy
-go run .
-```
-
-The two Go exporter packages select OTLP/HTTP and read the endpoint from the
-environment. The sample should print `true / on / TARGETING_MATCH`. Use the
-service name `gfeature-go-demo` in the checks below. See the
-[Guance OpenTelemetry Go SDK guide](https://docs.guance.com/opentelemetry/opentelemetry-sdk-go/)
-for framework instrumentation and gRPC.
 
 ### Verify in Guance
 
-1. Run the sample or send a request to the application that evaluates the flag.
-   The sample prints `true / on / TARGETING_MATCH`.
-2. In the workspace, open **APM → Traces**, select the last 15 minutes, and
-   filter by the sample's service name `gfeature-go-demo`. Open the
-   trace and find the `gfeature.evaluate` span. Inspect its attributes for
-   `feature_flag.key=demo.enabled`, `feature_flag.result.variant=on`, and
-   `feature_flag.result.reason=TARGETING_MATCH`.
-3. In Guance **Metrics**, select the `gfeature` measurement and filter by
-   `gfeature_outcome=success`. Sum `gfeature.evaluations`
-   over the run and group by `feature_flag_result_variant`. One successful read
-   of the demo flag adds one to `on`. For latency, inspect
-   the number of timed reads in `gfeature.evaluation.duration_count` and their
-   total milliseconds in `gfeature.evaluation.duration_sum`.
-
-#### Troubleshoot missing data
-
-| What you see | What to check |
-| --- | --- |
-| The quickstart prints the fallback or cannot initialize | Check the flag mock, scope, token, and evaluation context first. A successful sample returns `true / on / TARGETING_MATCH`. |
-| DataKit ping fails | From the application network, check the host, HTTP listener, and port. In a container, loopback refers to the container itself. |
-| Ping works but the OTLP request gets HTTP 404 | Check the enabled DataKit input and `/otel/v1/traces` or `/otel/v1/metrics` path. A shared HTTP endpoint ends in `/otel`. |
-| Export goes to an old address | Check `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`. Per-signal settings override the shared endpoint. |
-| Trace arrives but metrics are missing | Check the direct writer setting, reachability of `/v1/write/metric`, and provider shutdown. Clear the `service` filter if `OTEL_SERVICE_NAME` was unset. |
-| Neither signal appears after successful evaluation | Check exporter logs for failures, ensure the OpenTelemetry SDK starts before GFeature, confirm GFeature telemetry is enabled, and verify the workspace, service name, and time range. For traces, also check the sampling settings. |
-
-See the [DataKit OpenTelemetry guide](https://docs.guance.com/integrations/opentelemetry/)
-for receiver diagnostics.
+1. Check that the read completed without an evaluation error. Compare the returned value, variant and reason with the published rules for your subject. A successful Boolean result can be `false`.
+2. In Metrics, select `otel_service` and inspect `gfeature.evaluations` and `gfeature.evaluation.duration_count`. For delta data, sum points by outcome across the selected interval. Use per-series increases for cumulative data.
+3. In Logs, find `gfeature.evaluate` for the same service and flag. Match its trace and span IDs to the evaluation span in APM. Select an always-on sampler for this verification.
 
 ### OpenTelemetry fields
 
@@ -282,9 +56,9 @@ The instrumentation scope is `github.com/GuanceCloud/gfeature-go/pkg/gfeature`. 
 `feature_flag.provider.name` to its metrics and spans. Your application
 sets the resource attribute `service.name`, for example via `OTEL_SERVICE_NAME`.
 
-| Signal | OTLP metrics and type | OTLP span or span event | Additional metric attributes |
+| Signal | OTLP metrics and type | Span, span event or log | Additional metric attributes |
 | --- | --- | --- | --- |
-| Flag evaluation | `gfeature.evaluations` counter, `gfeature.evaluation.duration` histogram (ms) | `gfeature.evaluate` span | All flag evaluation attributes listed below |
+| Flag evaluation | `gfeature.evaluations` counter, `gfeature.evaluation.duration` histogram (ms) | `gfeature.evaluate` span and correlated log | All flag evaluation attributes listed below |
 | Snapshot refresh | `gfeature.snapshot.refreshes` counter, `gfeature.snapshot.refresh.duration` histogram (ms) | `gfeature.snapshot.refresh` span | `gfeature.outcome` |
 | Center health check | `gfeature.center.health_checks` counter, `gfeature.center.health_check.duration` histogram (ms) | `gfeature.center.health_check` span | `gfeature.outcome` |
 | SSE connection | `gfeature.sse.connections` counter | `gfeature.sse.connect` span | `gfeature.outcome` |
@@ -301,11 +75,11 @@ value to your business analytics through the tracking handler.
 **Flag evaluation attributes** are present on both evaluation metrics and
 the `gfeature.evaluate` span when a resolution is recorded.
 
-| OTLP attributes | Example value |
+| OTLP attributes | Meaning |
 | --- | --- |
-| `feature_flag.key`, `gfeature.flag_key` | `demo.enabled` |
-| `feature_flag.result.variant` | `on`, or an empty string if no variant was returned |
-| `feature_flag.result.reason`, `gfeature.reason` | `TARGETING_MATCH` |
+| `feature_flag.key`, `gfeature.flag_key` | The requested `<FLAG_KEY>` |
+| `feature_flag.result.variant` | The returned variant key, or an empty string when unavailable |
+| `feature_flag.result.reason`, `gfeature.reason` | The reason reported for this evaluation |
 | `gfeature.outcome` | `success` or `error` |
 | `gfeature.error_code`, `error.type` | `FLAG_NOT_FOUND` on an applicable error, or an empty string on success |
 
@@ -315,23 +89,14 @@ an exception.
 The three span events attach to the active span when available and carry the
 same attributes as their corresponding counters.
 
-The direct writer stores `gfeature.evaluations` in the `gfeature` measurement.
+The OTLP receiver stores `gfeature.evaluations` with its metric temporality.
 Group by `feature_flag_key` and `feature_flag_result_variant` for evaluation counts.
 Dotted attribute names become underscore-separated tags. Instrument names retain
 their dots, as in `gfeature.evaluation.duration_count`.
 
 ## Reuse existing OpenTelemetry
 
-If your service already exports both signals, make sure its global
-OpenTelemetry tracer and meter providers are initialized before you create
-`GFeatureProvider`. Use the same GFeature registration and flag evaluation
-code. The SDK records its signals through those globals and your existing
-exporter sends them to Guance. For application-owned providers that are
-not registered globally, pass those same instances through GFeature's
-telemetry config:
-`gfeature.TelemetryConfig{TracerProvider: tracerProvider, MeterProvider: meterProvider}`.
-If your current configuration exports traces only, add a metric reader and
-metric exporter before verifying counts.
+If the service configures its metric reader in code, pass that provider in `gfeature.TelemetryConfig{TracerProvider: tracerProvider, MeterProvider: meterProvider}` when constructing the flag provider. Your application owns the exporters and shuts them down. When an agent supplies the documented DataWay OTLP settings, GFeature can use the initialized global providers.
 
 To keep evaluation spans in the current request trace, evaluate the flag in
 the active trace context. In Go, pass `r.Context()` from the instrumented HTTP
@@ -341,74 +106,13 @@ handler to the OpenFeature client.
 
 ## Local and remote evaluation
 
-[Start the local mock](docs/sdk-setup.md#start-the-local-mock) and export its
-`GFEATURE_*` connection settings. For a published flag, set the following in your application
-shell and substitute its Boolean flag key in the example.
+Use the [connection settings](#connect-to-dataway) and the same Flag Key and targeting key for both modes.
+
+Run the example from the SDK checkout after setting the flag and telemetry configuration.
 
 ```sh
-export GFEATURE_ENDPOINT='<YOUR_DATAWAY_BASE_URL>'
-export GFEATURE_CLIENT_TOKEN='<YOUR_WORKSPACE_CLIENT_TOKEN>'
-export GFEATURE_ENVIRONMENT='<YOUR_ENVIRONMENT_KEY>'
-# export GFEATURE_PROJECT=checkout  # Optional business name.
+GFEATURE_MODE=local_snapshot go run ./cmd/read-flag
+GFEATURE_MODE=remote_ofrep go run ./cmd/read-flag
 ```
 
-Choose a name such as `checkout` or
-`growth-experiment` if you want to label SDK telemetry. The SDK sends
-`project` only when configured. Kodo uses the Client Token to select the
-workspace, so both settings read the same flags for the same environment and context.
-
-For a direct-center connection, use the project in that center’s snapshot.
-The bundled mock uses `demo`.
-
-Save this as `/tmp/gfeature-quickstart.go`. Run the commands below from the SDK directory containing `go.mod` to use the source that accompanies this example.
-
-```go
-package main
-
-import (
-	"context"
-	"fmt"
-	"log"
-
-	"github.com/GuanceCloud/gfeature-go/pkg/gfeature"
-	"github.com/open-feature/go-sdk/openfeature"
-)
-
-func main() {
-	config, err := gfeature.LoadConfigFromEnv()
-	if err != nil {
-		log.Fatal(err)
-	}
-	provider, err := gfeature.NewProvider(config)
-	if err != nil {
-		log.Fatal(err)
-	}
-	if err := openfeature.SetProviderAndWait(provider); err != nil {
-		log.Fatal(err)
-	}
-	defer openfeature.Shutdown()
-
-	details, err := openfeature.NewDefaultClient().BooleanValueDetails(
-		context.Background(), "demo.enabled", false,
-		openfeature.NewEvaluationContext("user-42", map[string]any{"plan": "pro"}),
-	)
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Printf("%t / %s / %s\n", details.Value, details.Variant, details.Reason)
-}
-```
-
-**Local snapshot.** The provider downloads the snapshot and evaluates the rule in your process.
-
-```sh
-GFEATURE_MODE=local_snapshot go run /tmp/gfeature-quickstart.go
-```
-
-**Remote OFREP.** The provider sends the flag key and evaluation context to the endpoint for each read.
-
-```sh
-GFEATURE_MODE=remote_ofrep go run /tmp/gfeature-quickstart.go
-```
-
-With the bundled mock, both runs print `true / on / TARGETING_MATCH`.
+A successful read prints the value, variant and reason for this subject. Both `true` and `false` are valid Boolean results.

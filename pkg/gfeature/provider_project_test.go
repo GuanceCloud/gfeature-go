@@ -46,7 +46,7 @@ func TestOptionalDataWayProject(t *testing.T) {
 				})}
 				start := func() *Provider {
 					t.Helper()
-					p, err := NewProvider(cfg)
+					p, err := newTestProvider(cfg)
 					if err != nil {
 						t.Fatal(err)
 					}

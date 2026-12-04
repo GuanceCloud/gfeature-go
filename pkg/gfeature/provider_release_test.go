@@ -29,7 +29,7 @@ func TestProviderEmitsReadyAfterStaleRecovery(t *testing.T) {
 	}))
 	defer server.Close()
 
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Endpoint:        server.URL,
 		Project:         initial.Project,
 		Environment:     initial.Environment,
@@ -68,7 +68,7 @@ func TestOpenFeatureClientStateRecoversFromStale(t *testing.T) {
 		writer.WriteHeader(http.StatusNotModified)
 	}))
 	defer server.Close()
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Endpoint:        server.URL,
 		Project:         initial.Project,
 		Environment:     initial.Environment,
@@ -107,7 +107,7 @@ func TestOpenFeatureClientStartsReadyWithDegradedDiagnostics(t *testing.T) {
 		http.Error(writer, "temporary", http.StatusServiceUnavailable)
 	}))
 	defer server.Close()
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Endpoint:        server.URL,
 		Project:         initial.Project,
 		Environment:     initial.Environment,
@@ -140,7 +140,7 @@ func TestOpenFeatureClientStartsReadyWithDegradedDiagnostics(t *testing.T) {
 
 func TestProviderInitIsIdempotentAndShutdownIsTerminal(t *testing.T) {
 	snapshot := testSnapshot()
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Project:         snapshot.Project,
 		Environment:     snapshot.Environment,
 		InitialSnapshot: &snapshot,
@@ -191,7 +191,7 @@ func TestProviderInitIsIdempotentAndShutdownIsTerminal(t *testing.T) {
 
 func TestProviderShutdownBeforeInitIsTerminal(t *testing.T) {
 	snapshot := testSnapshot()
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Project: snapshot.Project, Environment: snapshot.Environment, InitialSnapshot: &snapshot,
 	})
 	if err != nil {
@@ -213,7 +213,7 @@ func TestProviderShutdownBeforeInitIsTerminal(t *testing.T) {
 
 func TestCompositeHandoffWaitsForInFlightWork(t *testing.T) {
 	snapshot := testSnapshot()
-	child, err := NewProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, InitialSnapshot: &snapshot})
+	child, err := newTestProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, InitialSnapshot: &snapshot})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestProviderShutdownDeadlineIsNotBlockedByHealthCheck(t *testing.T) {
 			Request:    request,
 		}, nil
 	})}
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Endpoint: "https://flags.example.test", Project: "checkout", Environment: "test",
 		Mode: ModeRemoteOFREP, HTTPClient: client, Timeout: time.Hour,
 	})
@@ -317,7 +317,7 @@ func TestProviderShutdownDeadlineIsNotBlockedByInitialization(t *testing.T) {
 			Header: make(http.Header), Body: http.NoBody, Request: request,
 		}, nil
 	})}
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Endpoint: "https://flags.example.test", Project: "checkout", Environment: "test",
 		Mode: ModeRemoteOFREP, HTTPClient: client, Timeout: time.Hour,
 	})
@@ -353,7 +353,7 @@ func TestProviderShutdownDeadlineIsNotBlockedByInitialization(t *testing.T) {
 
 func TestProviderInitHonorsCanceledContext(t *testing.T) {
 	snapshot := testSnapshot()
-	provider, err := NewProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, InitialSnapshot: &snapshot})
+	provider, err := newTestProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, InitialSnapshot: &snapshot})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestProviderImplementsAllTypedResolutions(t *testing.T) {
 	snapshot := testSnapshot()
 	snapshot.Flags["number"] = Flag{Key: "number", Type: TypeNumber, Enabled: false, OffVariant: "value", Variants: map[string]any{"value": float64(3)}}
 	snapshot.Flags["object"] = Flag{Key: "object", Type: TypeObject, Enabled: false, OffVariant: "value", Variants: map[string]any{"value": map[string]any{"color": "blue"}}}
-	provider, err := NewProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, InitialSnapshot: &snapshot})
+	provider, err := newTestProvider(Config{Project: snapshot.Project, Environment: snapshot.Environment, InitialSnapshot: &snapshot})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +402,7 @@ func TestProviderImplementsAllTypedResolutions(t *testing.T) {
 
 func TestStaleSnapshotWithFutureRefreshTimeFailsClosed(t *testing.T) {
 	snapshot := testSnapshot()
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Project:         snapshot.Project,
 		Environment:     snapshot.Environment,
 		InitialSnapshot: &snapshot,
@@ -445,7 +445,7 @@ func TestProviderUsesDynamicTokenSource(t *testing.T) {
 	defer server.Close()
 
 	var tokens atomic.Int64
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Endpoint:    server.URL,
 		Project:     "checkout",
 		Environment: "test",
@@ -489,7 +489,7 @@ func TestRemoteProviderHandlesOFREPCodeDefaultAndFailure(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Endpoint:                 server.URL,
 		Project:                  "checkout",
 		Environment:              "test",
@@ -535,7 +535,7 @@ func TestProviderRejectsOversizedSnapshot(t *testing.T) {
 		_, _ = writer.Write([]byte(`{"padding":"` + strings.Repeat("x", 2048) + `"}`))
 	}))
 	defer server.Close()
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Endpoint:        server.URL,
 		Project:         initial.Project,
 		Environment:     initial.Environment,
@@ -560,7 +560,7 @@ func TestProviderRejectsOversizedSnapshot(t *testing.T) {
 func TestProviderTrackingHandler(t *testing.T) {
 	snapshot := testSnapshot()
 	received := make(chan TrackingEvent, 1)
-	provider, err := NewProvider(Config{
+	provider, err := newTestProvider(Config{
 		Project:         snapshot.Project,
 		Environment:     snapshot.Environment,
 		InitialSnapshot: &snapshot,
