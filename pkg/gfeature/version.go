@@ -3,7 +3,7 @@ package gfeature
 import "github.com/GuanceCloud/gfeature-go/pkg/evaluator"
 
 const (
-	Version                = "0.7.0"
+	Version                = "0.8.0"
 	OpenFeatureSpecVersion = "0.7.0"
 	OpenFeatureGoSDKSeries = "1.17.x"
 	OFREPVersion           = "0.3.0"

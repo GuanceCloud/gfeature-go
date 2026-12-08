@@ -3,7 +3,7 @@
 Go 1.26+ OpenFeature Provider for GFeature. To add the published provider, run this command from your application's Go module.
 
 ```sh
-go get github.com/GuanceCloud/gfeature-go/pkg/gfeature@v0.7.0
+go get github.com/GuanceCloud/gfeature-go/pkg/gfeature@v0.8.0
 ```
 
 To read your published flag, follow the [local and remote examples](#local-and-remote-evaluation).
@@ -37,7 +37,7 @@ Choose the setup that matches your service:
 
 ## OpenTelemetry
 
-Download the example with `git clone --branch v0.7.0 --depth 1 https://github.com/GuanceCloud/gfeature-go.git` and run `cd gfeature-go`. Run it after completing the [DataWay setup](#connect-to-dataway). It starts the OTel exporters and evaluates the Boolean flag selected by `FLAG_KEY` for `TARGETING_KEY`.
+Download the example with `git clone --branch v0.8.0 --depth 1 https://github.com/GuanceCloud/gfeature-go.git` and run `cd gfeature-go`. Run it after completing the [DataWay setup](#connect-to-dataway). It starts the OTel exporters and evaluates the Boolean flag selected by `FLAG_KEY` for `TARGETING_KEY`.
 
 ```sh
 go run ./cmd/read-flag
