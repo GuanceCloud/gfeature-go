@@ -420,7 +420,7 @@ func TestStaleSnapshotWithFutureRefreshTimeFailsClosed(t *testing.T) {
 	provider.lastRefresh = time.Now().Add(time.Hour)
 	provider.mu.Unlock()
 
-	resolution := provider.resolveRaw(context.Background(), "disabled", "fallback", nil)
+	resolution, _ := provider.resolveRaw(context.Background(), "disabled", "fallback", nil)
 	if resolution.Value != "fallback" || resolution.ErrorCode != ErrorGeneral {
 		t.Fatalf("resolution = %#v", resolution)
 	}
@@ -476,7 +476,7 @@ func TestRemoteProviderHandlesOFREPCodeDefaultAndFailure(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/ofrep/v1/evaluate/flags/missing-value":
-			_, _ = writer.Write([]byte(`{"key":"missing-value","reason":"SPLIT","variant":"B"}`))
+			_, _ = writer.Write([]byte(`{"key":"missing-value","reason":"SPLIT","variant":"B","metadata":{"gfeature.flag_version":"R5"}}`))
 		case "/ofrep/v1/evaluate/flags/code-default":
 			_, _ = writer.Write([]byte(`{"key":"code-default","reason":"UNKNOWN"}`))
 		case "/ofrep/v1/evaluate/flags/invalid":
@@ -505,7 +505,7 @@ func TestRemoteProviderHandlesOFREPCodeDefaultAndFailure(t *testing.T) {
 	defer provider.Shutdown()
 
 	missing := provider.BooleanEvaluation(context.Background(), "missing-value", false, openfeature.FlattenedContext{"targetingKey": "user-1"})
-	if missing.Value || missing.Variant != "" || missing.ResolutionDetail().ErrorCode != "PARSE_ERROR" {
+	if missing.FlagMetadata["gfeature.flag_version"] != "R5" || missing.Value || missing.Variant != "" || missing.ResolutionDetail().ErrorCode != "PARSE_ERROR" {
 		t.Fatalf("missing assigned value = %#v", missing)
 	}
 	codeDefault := provider.BooleanEvaluation(context.Background(), "code-default", true, openfeature.FlattenedContext{"targetingKey": "user-1"})

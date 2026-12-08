@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/open-feature/go-sdk/openfeature"
@@ -112,6 +113,20 @@ func (p *Provider) checkSnapshotRequest(ctx context.Context, request snapshotReq
 	return nil
 }
 
+// tagForWeakComparison strips the prefix only from a valid weak HTTP entity-tag.
+func tagForWeakComparison(tag string) string {
+	if len(tag) < 4 || !strings.HasPrefix(tag, `W/"`) || tag[len(tag)-1] != '"' {
+		return tag
+	}
+	for i := 3; i < len(tag)-1; i++ {
+		b := tag[i]
+		if b < 0x21 || b == '"' || b == 0x7f {
+			return tag
+		}
+	}
+	return tag[2:]
+}
+
 func (p *Provider) fetchSnapshot(parent context.Context, emitEvents bool) error {
 	requestCtx, cancel := context.WithTimeout(parent, p.config.Timeout)
 	defer cancel()
@@ -154,12 +169,12 @@ func (p *Provider) fetchSnapshot(parent context.Context, emitEvents bool) error 
 		if !p.config.matchesScope(snapshot) {
 			return p.applySnapshotFailure(parent, state, fmt.Errorf("snapshot scope mismatch (project %q, environment %q)", snapshot.Project, snapshot.Environment), false, emitEvents)
 		}
-		if etag := response.Header.Get("ETag"); etag != "" && etag != snapshot.ETag {
+		if etag := response.Header.Get("ETag"); etag != "" && tagForWeakComparison(etag) != tagForWeakComparison(snapshot.ETag) {
 			return p.applySnapshotFailure(parent, state, fmt.Errorf("snapshot response ETag does not match the signed document"), false, emitEvents)
 		}
 		return p.applySnapshotResponse(requestCtx, state, &snapshot, 0, emitEvents)
 	case http.StatusNotModified:
-		if etag := response.Header.Get("ETag"); etag != "" && etag != state.etag {
+		if etag := response.Header.Get("ETag"); etag != "" && tagForWeakComparison(etag) != tagForWeakComparison(state.etag) {
 			return p.applySnapshotFailure(parent, state, fmt.Errorf("304 response ETag does not match the conditional request"), false, emitEvents)
 		}
 		return p.applySnapshotResponse(requestCtx, state, nil, 0, emitEvents)

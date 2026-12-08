@@ -12,12 +12,15 @@ import (
 )
 
 func (t *telemetryRuntime) startEvaluation(ctx context.Context, flagKey string) (context.Context, func(Resolution)) {
-	started := time.Now()
+	return t.startEvaluationAt(ctx, flagKey, time.Now())
+}
+
+func (t *telemetryRuntime) startEvaluationAt(ctx context.Context, flagKey string, started time.Time) (context.Context, func(Resolution)) {
 	base := t.attributes(
 		attribute.String("gfeature.flag_key", flagKey),
 		attribute.String("feature_flag.key", flagKey),
 	)
-	ctx, span := t.tracer.Start(ctx, "gfeature.evaluate", trace.WithAttributes(base...))
+	ctx, span := t.tracer.Start(ctx, "gfeature.evaluate", trace.WithTimestamp(started), trace.WithAttributes(base...))
 	return ctx, func(resolution Resolution) {
 		outcome := "success"
 		if resolution.ErrorCode != "" {
@@ -32,8 +35,19 @@ func (t *telemetryRuntime) startEvaluation(ctx context.Context, flagKey string) 
 			attribute.String("feature_flag.result.variant", resolution.Variant),
 			attribute.String("error.type", resolution.ErrorCode),
 		)
+		if resolution.ErrorCode != "" {
+			if value, ok := resolution.Value.(bool); ok {
+				attributes = append(attributes, attribute.Bool("gfeature.fallback_boolean", value))
+			}
+			if key, ok := resolution.Metadata["gfeature.fallback_variant"].(string); ok {
+				attributes = append(attributes, attribute.String("gfeature.fallback_variant", key))
+			}
+		}
 		metricAttrs := append([]attribute.KeyValue(nil), attributes...)
 		for key, value := range resolution.Metadata {
+			if resolution.ErrorCode != "" && key == "gfeature.fallback_variant" {
+				continue
+			}
 			attr, ok := metadataAttribute(key, value)
 			if !ok {
 				continue

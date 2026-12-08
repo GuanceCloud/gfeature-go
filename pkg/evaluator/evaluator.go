@@ -21,6 +21,32 @@ func (s Snapshot) EvaluateAt(flagKey string, defaultValue any, context map[strin
 	return s.evaluateFlag(flagKey, defaultValue, context, now.UTC(), make(map[string]bool), make(map[string]Resolution), make(map[string]bool), false)
 }
 
+// AnnotateFallback attaches attribution from the snapshot used by the calling SDK.
+func (s Snapshot) AnnotateFallback(flagKey string, result *Resolution) {
+	flag, ok := s.Flags[flagKey]
+	if !ok || result.ErrorCode == "" {
+		return
+	}
+	if result.Metadata == nil {
+		result.Metadata = map[string]any{}
+	}
+	if version, ok := flag.Metadata["gfeature.flag_version"].(string); ok {
+		result.Metadata["gfeature.flag_version"] = version
+	}
+	match := ""
+	for key, value := range flag.Variants {
+		if valuesEqual(value, result.Value) {
+			if match != "" {
+				return
+			}
+			match = key
+		}
+	}
+	if match != "" {
+		result.Metadata["gfeature.fallback_variant"] = match
+	}
+}
+
 // EvaluateMany evaluates several flags with one prerequisite memo. It is useful
 // for OFREP bulk responses and keeps shared prerequisite DAGs linear.
 func (s Snapshot) EvaluateMany(defaultValues map[string]any, context map[string]any) map[string]Resolution {

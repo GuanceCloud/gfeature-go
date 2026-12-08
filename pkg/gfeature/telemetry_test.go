@@ -22,7 +22,7 @@ func TestProviderEmitsOpenTelemetrySignals(t *testing.T) {
 	defer func() { _ = meterProvider.Shutdown(context.Background()) }()
 
 	snapshot := testSnapshot()
-	snapshot.Flags["fraction"] = Flag{Key: "fraction", Type: TypeNumber, OffVariant: "half", Variants: map[string]any{"half": 0.5}}
+	snapshot.Flags["fraction"] = Flag{Key: "fraction", Type: TypeNumber, OffVariant: "half", Variants: map[string]any{"half": 0.5, "integer": 42}}
 	provider, err := NewProvider(Config{
 		Project:         "checkout",
 		Environment:     "test",
@@ -74,6 +74,10 @@ func TestProviderEmitsOpenTelemetrySignals(t *testing.T) {
 			code, _ := attrs.Value("gfeature.error_code")
 			if outcome.AsString() == "error" && code.AsString() == "TYPE_MISMATCH" {
 				typedErrors++
+				fallback, ok := attrs.Value("gfeature.fallback_variant")
+				if !ok || fallback.AsString() != "integer" {
+					t.Errorf("missing typed fallback: %v", attrs)
+				}
 			}
 			_, ok := attrs.Value("gfeature_snapshot_revision")
 			failedEvaluationHasNoRevision = !ok
@@ -123,6 +127,29 @@ func TestProviderEmitsOpenTelemetrySignals(t *testing.T) {
 	}
 	if !foundCounter || !foundDuration || !foundHook || !foundTracking {
 		t.Fatalf("telemetry metrics missing: counter=%v duration=%v hook=%v tracking=%v", foundCounter, foundDuration, foundHook, foundTracking)
+	}
+
+	// A resolver interrupted before it produces a result must not emit a success.
+	exporter.Reset()
+	func() {
+		defer func() {
+			if recover() != "conversion interrupted" {
+				t.Fatal("expected the converter panic to propagate")
+			}
+		}()
+		resolveTyped(provider, context.Background(), "checkout.v2", false, nil, func(any) (bool, bool) {
+			panic("conversion interrupted")
+		}, "boolean")
+	}()
+	spans = exporter.GetSpans()
+	if len(spans) != 1 {
+		t.Fatalf("interrupted evaluation emitted %d spans", len(spans))
+	}
+	attrs := attribute.NewSet(spans[0].Attributes...)
+	code, _ := attrs.Value("gfeature.error_code")
+	fallback, ok := attrs.Value("gfeature.fallback_boolean")
+	if code.AsString() != ErrorGeneral || !ok || fallback.AsBool() {
+		t.Fatalf("interrupted evaluation attributes = %v", attrs)
 	}
 }
 

@@ -54,57 +54,103 @@ func resolveTyped[T any](p *Provider, ctx context.Context, flag string, defaultV
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	var resolution Resolution
-	if p.telemetry != nil {
+	var observed Resolution
+	decision := decisionScope(ctx, flag)
+	if decision != nil && !decision.resolving.Load() {
+		decision = nil
+	}
+	if p.telemetry != nil && decision == nil {
 		var finish func(Resolution)
 		ctx, finish = p.telemetry.startEvaluation(ctx, flag)
-		defer func() { finish(resolution) }()
+		observed = evaluator.NewErrorResolution(defaultValue, ErrorGeneral, "evaluation failed")
+		defer func() { finish(observed) }()
 	}
-	resolution = p.resolveRaw(ctx, flag, defaultValue, flatCtx)
+	resolution, used := p.resolveRaw(ctx, flag, defaultValue, flatCtx)
 	value := defaultValue
 	if resolution.ErrorCode == "" {
 		var ok bool
 		value, ok = convert(resolution.Value)
 		if !ok {
+			version, _ := resolution.Metadata["gfeature.flag_version"].(string)
 			resolution = evaluator.NewErrorResolution(defaultValue, ErrorTypeMismatch, "resolved value is not "+expected)
+			if version != "" {
+				resolution.Metadata = map[string]any{"gfeature.flag_version": version}
+			}
 			value = defaultValue
 		}
 	}
-	return value, p.detail(resolution)
+	if used != nil && resolution.ErrorCode != "" {
+		used.AnnotateFallback(flag, &resolution)
+	}
+	detail := p.detail(resolution)
+	if decision != nil {
+		decision.observe(p.telemetry, detail.FlagMetadata, resolution)
+	}
+	observed = resolution
+	return value, detail
 }
 
-func (p *Provider) resolveRaw(ctx context.Context, flag string, defaultValue any, flatCtx openfeature.FlattenedContext) Resolution {
+type evaluationSnapshot struct {
+	snapshot *Snapshot
+	loadedAt time.Time
+	stale    bool
+}
+
+func (p *Provider) resolveRaw(ctx context.Context, flag string, defaultValue any, flatCtx openfeature.FlattenedContext) (Resolution, *Snapshot) {
 	if !p.readyForEvaluation() {
-		return evaluator.NewErrorResolution(defaultValue, ErrorProviderNotReady, "provider is not initialized")
+		return evaluator.NewErrorResolution(defaultValue, ErrorProviderNotReady, "provider is not initialized"), nil
 	}
 	normalizedContext, err := normalizeEvaluationContext(flatCtx)
-	if err != nil {
-		return evaluator.NewErrorResolution(defaultValue, ErrorInvalidContext, err.Error())
-	}
 	if p.config.Mode == ModeRemoteOFREP {
-		return p.remoteResolve(ctx, flag, defaultValue, normalizedContext)
+		if err != nil {
+			return evaluator.NewErrorResolution(defaultValue, ErrorInvalidContext, err.Error()), nil
+		}
+		return p.remoteResolve(ctx, flag, defaultValue, normalizedContext), nil
 	}
+	view, failure := p.snapshotForEvaluation(defaultValue)
+	if err != nil {
+		return evaluator.NewErrorResolution(defaultValue, ErrorInvalidContext, err.Error()), view.snapshot
+	}
+	if view.snapshot == nil {
+		return failure, nil
+	}
+	resolution := view.snapshot.Evaluate(flag, defaultValue, normalizedContext)
+	if view.stale && resolution.ErrorCode == "" {
+		resolution.Reason = ReasonStale
+	}
+	if resolution.Metadata == nil {
+		resolution.Metadata = map[string]any{}
+	}
+	age := time.Since(view.loadedAt)
+	if age < 0 {
+		age = 0
+	}
+	resolution.Metadata["gfeature.snapshot_age_ms"] = age.Milliseconds()
+	return resolution, view.snapshot
+}
+
+func (p *Provider) snapshotForEvaluation(defaultValue any) (evaluationSnapshot, Resolution) {
 	p.mu.RLock()
 	snapshot, loadedAt, lastRefresh := p.snapshot, p.loadedAt, p.lastRefresh
 	stale, empty, blocked := p.stale, p.empty, p.blocked
 	cacheState := p.cacheState
 	p.mu.RUnlock()
 	if blocked {
-		return evaluator.NewErrorResolution(defaultValue, ErrorProviderNotReady, "provider must confirm a usable snapshot")
+		return evaluationSnapshot{}, evaluator.NewErrorResolution(defaultValue, ErrorProviderNotReady, "provider must confirm a usable snapshot")
 	}
 	if p.config.CacheDir != "" {
 		persisted, err := readSnapshotCacheState(p.cacheStateDir())
 		if err != nil || persisted.epoch != cacheState.epoch || persisted.emptyRevision < cacheState.emptyRevision ||
 			(snapshot != nil && snapshot.Revision <= persisted.emptyRevision) ||
 			(empty && persisted.emptyRevision != cacheState.emptyRevision) {
-			return evaluator.NewErrorResolution(defaultValue, ErrorProviderNotReady, "provider must confirm a usable snapshot")
+			return evaluationSnapshot{}, evaluator.NewErrorResolution(defaultValue, ErrorProviderNotReady, "provider must confirm a usable snapshot")
 		}
 	}
 	if empty {
-		return evaluator.NewErrorResolution(defaultValue, ErrorFlagNotFound, "published snapshot view is empty")
+		return evaluationSnapshot{}, evaluator.NewErrorResolution(defaultValue, ErrorFlagNotFound, "published snapshot view is empty")
 	}
 	if snapshot == nil {
-		return evaluator.NewErrorResolution(defaultValue, ErrorProviderNotReady, "provider has no usable snapshot")
+		return evaluationSnapshot{}, evaluator.NewErrorResolution(defaultValue, ErrorProviderNotReady, "provider has no usable snapshot")
 	}
 	if stale {
 		if lastRefresh.IsZero() {
@@ -112,24 +158,10 @@ func (p *Provider) resolveRaw(ctx context.Context, flag string, defaultValue any
 		}
 		age := time.Since(lastRefresh)
 		if age < 0 || age > p.config.MaxStale {
-			return evaluator.NewErrorResolution(defaultValue, ErrorGeneral, "snapshot exceeded max stale duration")
+			return evaluationSnapshot{}, evaluator.NewErrorResolution(defaultValue, ErrorGeneral, "snapshot exceeded max stale duration")
 		}
 	}
-	resolution := snapshot.Evaluate(flag, defaultValue, normalizedContext)
-	if stale {
-		if resolution.ErrorCode == "" {
-			resolution.Reason = ReasonStale
-		}
-	}
-	if resolution.Metadata == nil {
-		resolution.Metadata = map[string]any{}
-	}
-	age := time.Since(loadedAt)
-	if age < 0 {
-		age = 0
-	}
-	resolution.Metadata["gfeature.snapshot_age_ms"] = age.Milliseconds()
-	return resolution
+	return evaluationSnapshot{snapshot, loadedAt, stale}, Resolution{}
 }
 
 func (p *Provider) detail(resolution Resolution) openfeature.ProviderResolutionDetail {
@@ -212,6 +244,14 @@ type remoteResponse struct {
 	hasValue     bool
 }
 
+func (r remoteResponse) failure(flag string, fallback any, code, detail string) Resolution {
+	result := evaluator.NewErrorResolution(fallback, code, detail)
+	if version, ok := r.Metadata["gfeature.flag_version"].(string); ok && r.Key == flag {
+		result.Metadata = map[string]any{"gfeature.flag_version": version}
+	}
+	return result
+}
+
 func (r *remoteResponse) UnmarshalJSON(data []byte) error {
 	type responseAlias remoteResponse
 	var wire struct {
@@ -265,7 +305,7 @@ func (p *Provider) remoteResolve(parent context.Context, flag string, defaultVal
 	decodeErr := decodeJSONLimit(response.Body, p.config.MaxPayloadBytes, &result)
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		if decodeErr == nil && result.ErrorCode != "" {
-			return evaluator.NewErrorResolution(defaultValue, result.ErrorCode, result.ErrorDetails)
+			return result.failure(flag, defaultValue, result.ErrorCode, result.ErrorDetails)
 		}
 		if response.StatusCode == http.StatusNotFound {
 			return evaluator.NewErrorResolution(defaultValue, ErrorFlagNotFound, "flag was not found")
@@ -276,7 +316,7 @@ func (p *Provider) remoteResolve(parent context.Context, flag string, defaultVal
 		return evaluator.NewErrorResolution(defaultValue, ErrorParse, decodeErr.Error())
 	}
 	if result.ErrorCode != "" {
-		return evaluator.NewErrorResolution(defaultValue, result.ErrorCode, result.ErrorDetails)
+		return result.failure(flag, defaultValue, result.ErrorCode, result.ErrorDetails)
 	}
 	if result.Key == "" || result.Key != flag {
 		return evaluator.NewErrorResolution(defaultValue, ErrorParse, "remote evaluation returned an invalid flag key")
@@ -285,11 +325,11 @@ func (p *Provider) remoteResolve(parent context.Context, flag string, defaultVal
 		result.Metadata = map[string]any{}
 	}
 	if result.hasValue && ValidateJSONValue(result.Value) != nil {
-		return evaluator.NewErrorResolution(defaultValue, ErrorParse, "remote value is not interoperable JSON")
+		return result.failure(flag, defaultValue, ErrorParse, "remote value is not interoperable JSON")
 	}
 	if !result.hasValue {
 		if result.Variant != "" || (result.Reason != "" && result.Reason != "DEFAULT" && result.Reason != "UNKNOWN") {
-			return evaluator.NewErrorResolution(defaultValue, ErrorParse, "remote evaluation selected a result without a value")
+			return result.failure(flag, defaultValue, ErrorParse, "remote evaluation selected a result without a value")
 		}
 		return Resolution{Value: defaultValue, Variant: result.Variant, Reason: result.Reason, Metadata: result.Metadata}
 	}

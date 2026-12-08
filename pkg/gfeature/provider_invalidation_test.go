@@ -48,13 +48,13 @@ func TestEvaluationRejectsSharedRevocationBeforeNextRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader.initialized = true
-	if result := reader.resolveRaw(context.Background(), "checkout", false, nil); result.ErrorCode == ErrorProviderNotReady {
+	if result, _ := reader.resolveRaw(context.Background(), "checkout", false, nil); result.ErrorCode == ErrorProviderNotReady {
 		t.Fatalf("initial snapshot unavailable: %+v", result)
 	}
 	if err := writer.refresh(context.Background()); err == nil || !strings.Contains(err.Error(), "FORBIDDEN") {
 		t.Fatalf("revoke shared cache: %v", err)
 	}
-	if result := reader.resolveRaw(context.Background(), "checkout", false, nil); result.ErrorCode != ErrorProviderNotReady {
+	if result, _ := reader.resolveRaw(context.Background(), "checkout", false, nil); result.ErrorCode != ErrorProviderNotReady {
 		t.Fatalf("evaluation with revoked snapshot = %+v", result)
 	}
 }
