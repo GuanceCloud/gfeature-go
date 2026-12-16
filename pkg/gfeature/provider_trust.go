@@ -48,6 +48,8 @@ func validateDeliveredIntegrityFields(snapshot Snapshot) error {
 }
 
 // UpdateTrustedSigningKeys is reserved for compatibility.
+//
+// Deprecated: This method always returns an error. Signing keys are unsupported.
 func (p *Provider) UpdateTrustedSigningKeys(keys map[string]ed25519.PublicKey) error {
 	p.lifecycleMu.RLock()
 	defer p.lifecycleMu.RUnlock()

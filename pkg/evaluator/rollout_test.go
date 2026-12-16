@@ -120,7 +120,7 @@ func TestEvaluatorRolloutSignedFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
-	trusted := map[string]ed25519.PublicKey{"rollout-test": key.Public().(ed25519.PublicKey)}
+	publicKey := key.Public().(ed25519.PublicKey)
 	if err := snapshot.Seal("rollout-test", key); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestEvaluatorRolloutSignedFields(t *testing.T) {
 		if err := json.Unmarshal(payload, &decoded); err != nil {
 			t.Fatal(err)
 		}
-		if err := decoded.verifyIntegrity(trusted, true); err != nil {
+		if err := verifySignedSnapshot(decoded, "rollout-test", publicKey); err != nil {
 			t.Fatal(err)
 		}
 		tampered := strings.Replace(string(payload), field.from, field.to, 1)
@@ -149,7 +149,7 @@ func TestEvaluatorRolloutSignedFields(t *testing.T) {
 		if err := json.Unmarshal([]byte(tampered), &decoded); err != nil {
 			t.Fatal(err)
 		}
-		if err := decoded.verifyIntegrity(trusted, true); err == nil {
+		if err := verifySignedSnapshot(decoded, "rollout-test", publicKey); err == nil {
 			t.Fatalf("accepted tampered %s", field.from)
 		}
 	}

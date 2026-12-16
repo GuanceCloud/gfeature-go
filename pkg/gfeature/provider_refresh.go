@@ -170,7 +170,7 @@ func (p *Provider) fetchSnapshot(parent context.Context, emitEvents bool) error 
 			return p.applySnapshotFailure(parent, state, fmt.Errorf("snapshot scope mismatch (project %q, environment %q)", snapshot.Project, snapshot.Environment), false, emitEvents)
 		}
 		if etag := response.Header.Get("ETag"); etag != "" && tagForWeakComparison(etag) != tagForWeakComparison(snapshot.ETag) {
-			return p.applySnapshotFailure(parent, state, fmt.Errorf("snapshot response ETag does not match the signed document"), false, emitEvents)
+			return p.applySnapshotFailure(parent, state, fmt.Errorf("snapshot response ETag does not match the snapshot document"), false, emitEvents)
 		}
 		return p.applySnapshotResponse(requestCtx, state, &snapshot, 0, emitEvents)
 	case http.StatusNotModified:

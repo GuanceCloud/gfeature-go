@@ -3,8 +3,10 @@ package evaluator
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -74,9 +76,32 @@ func TestIntegrityV1SharedVector(t *testing.T) {
 		t.Fatalf("integrity mismatch: checksum=%q signature=%q", vector.Snapshot.Integrity.Checksum, vector.Snapshot.Integrity.Signature)
 	}
 	publicKey := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
-	if err := vector.Snapshot.verifyIntegrity(map[string]ed25519.PublicKey{vector.KeyID: publicKey}, true); err != nil {
+	if err := verifySignedSnapshot(vector.Snapshot, vector.KeyID, publicKey); err != nil {
 		t.Fatalf("verify shared vector: %v", err)
 	}
+}
+
+// Signing vectors exercise Seal independently of the checksum-only delivery protocol.
+func verifySignedSnapshot(s Snapshot, keyID string, publicKey ed25519.PublicKey) error {
+	if s.Integrity == nil || s.Integrity.KeyID != keyID {
+		return fmt.Errorf("missing or unexpected signing key")
+	}
+	if err := s.verifyChecksum(); err != nil {
+		return err
+	}
+	payload, err := s.CanonicalPayload()
+	if err != nil {
+		return err
+	}
+	digest := sha256.Sum256(payload)
+	signature, err := base64.StdEncoding.DecodeString(s.Integrity.Signature)
+	if err != nil {
+		return err
+	}
+	if !ed25519.Verify(publicKey, digest[:], signature) {
+		return fmt.Errorf("snapshot signature verification failed")
+	}
+	return nil
 }
 
 func TestEvaluatorV1SharedVectors(t *testing.T) {

@@ -48,11 +48,13 @@ type Config struct {
 	InitialSnapshot          *Snapshot
 	DisableSSE               bool
 	DisableRemoteHealthCheck bool
-	TrustedSigningKeys       map[string]ed25519.PublicKey
-	RequireSignedSnapshots   bool
-	SnapshotRevisionGuard    SnapshotRevisionGuard
-	TrackingHandler          TrackingHandler
-	Telemetry                TelemetryConfig
+	// Deprecated: Leave empty. SDK 1.x rejects signing keys.
+	TrustedSigningKeys map[string]ed25519.PublicKey
+	// Deprecated: Leave false. SDK 1.x accepts checksum-only delivery.
+	RequireSignedSnapshots bool
+	SnapshotRevisionGuard  SnapshotRevisionGuard
+	TrackingHandler        TrackingHandler
+	Telemetry              TelemetryConfig
 }
 
 func (c Config) matchesScope(s Snapshot) bool {

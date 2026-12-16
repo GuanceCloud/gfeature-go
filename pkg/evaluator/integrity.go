@@ -74,14 +74,11 @@ func (s Snapshot) VerifyIntegrity(trustedKeys map[string]ed25519.PublicKey, requ
 			}
 		}
 	}
-	return s.verifyIntegrity(nil, false)
+	return s.verifyChecksum()
 }
 
-func (s Snapshot) verifyIntegrity(trustedKeys map[string]ed25519.PublicKey, requireSignature bool) error {
+func (s Snapshot) verifyChecksum() error {
 	if s.Integrity == nil {
-		if requireSignature {
-			return fmt.Errorf("snapshot signature is required")
-		}
 		return nil
 	}
 	if err := validateIntegrityShape(s.Integrity); err != nil {
@@ -95,26 +92,6 @@ func (s Snapshot) verifyIntegrity(trustedKeys map[string]ed25519.PublicKey, requ
 	expected := hex.EncodeToString(digest[:])
 	if subtle.ConstantTimeCompare([]byte(expected), []byte(s.Integrity.Checksum)) != 1 {
 		return fmt.Errorf("snapshot checksum mismatch")
-	}
-	if s.Integrity.Signature == "" {
-		if requireSignature {
-			return fmt.Errorf("snapshot signature is required")
-		}
-		return nil
-	}
-	publicKey, ok := trustedKeys[s.Integrity.KeyID]
-	if !ok {
-		return fmt.Errorf("snapshot signing key %q is not trusted", s.Integrity.KeyID)
-	}
-	if len(publicKey) != ed25519.PublicKeySize {
-		return fmt.Errorf("snapshot signing key %q has invalid length", s.Integrity.KeyID)
-	}
-	signature, err := base64.StdEncoding.DecodeString(s.Integrity.Signature)
-	if err != nil {
-		return fmt.Errorf("decode snapshot signature: %w", err)
-	}
-	if !ed25519.Verify(publicKey, digest[:], signature) {
-		return fmt.Errorf("snapshot signature verification failed")
 	}
 	return nil
 }
